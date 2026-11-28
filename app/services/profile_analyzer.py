@@ -69,6 +69,11 @@ EXPERIENCE_PATTERN = re.compile(
     r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:professional\s+)?experience\b",
     re.IGNORECASE,
 )
+MINIMUM_EXPERIENCE_PATTERN = re.compile(
+    r"\b(?:minimum|min\.?|required)\s+(?:of\s+)?(?:experience(?:\s+of)?\s*)?[:*_\s-]*"
+    r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
 JOB_TITLE_LABEL_PATTERN = re.compile(
     r"^\s*[-*•]?\s*(?:job\s+title|position|role)\s*[:\-]\s*(.+?)\s*$",
     re.IGNORECASE | re.MULTILINE,
@@ -169,6 +174,8 @@ def analyze_job_description(description: str) -> dict[str, Any]:
         destination.append(finding["skill"])
 
     experience_match = EXPERIENCE_PATTERN.search(description)
+    if experience_match is None:
+        experience_match = MINIMUM_EXPERIENCE_PATTERN.search(description)
     experience_years = float(experience_match.group(1)) if experience_match else None
     experience_evidence = (
         [_evidence_snippet(description, experience_match.start(), experience_match.end())]
