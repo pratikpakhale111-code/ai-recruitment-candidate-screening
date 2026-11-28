@@ -91,6 +91,17 @@ NON_TITLE_HEADINGS = {
     "responsibilities",
     "requirements",
 }
+REQUIRED_SECTION_CUES = ("required", "must-have", "must have", "mandatory")
+PREFERRED_SECTION_CUES = ("preferred", "nice to have", "bonus", "desirable")
+OTHER_SECTION_HEADINGS = (
+    "about the role",
+    "about the job",
+    "responsibilities",
+    "key responsibilities",
+    "what you will do",
+    "what you'll do",
+    "company overview",
+}
 
 
 def _evidence_snippet(text: str, start: int, end: int, max_length: int = 280) -> str:
@@ -153,6 +164,34 @@ def extract_skill_evidence(text: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _skill_section(text: str, skill: str) -> str | None:
+    aliases = SKILL_ALIASES.get(skill, (skill,))
+    sections: set[str] = set()
+    active_section: str | None = None
+    for line in text.splitlines():
+        heading = re.sub(r"^[\s#>*•-]+", "", line)
+        heading = re.sub(r"[*_`]+", "", heading).strip().rstrip(":").casefold()
+        if any(cue in heading for cue in PREFERRED_SECTION_CUES):
+            active_section = "preferred"
+        elif any(cue in heading for cue in REQUIRED_SECTION_CUES):
+            active_section = "required"
+        elif heading in OTHER_SECTION_HEADINGS:
+            active_section = None
+
+        if any(
+            re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", line, re.IGNORECASE)
+            for alias in aliases
+        ):
+            if active_section:
+                sections.add(active_section)
+
+    if "required" in sections:
+        return "required"
+    if "preferred" in sections:
+        return "preferred"
+    return None
+
+
 def _merge_case_insensitive(existing: Iterable[str], additions: Iterable[str]) -> list[str]:
     merged = list(existing)
     seen = {value.casefold() for value in merged}
@@ -170,7 +209,9 @@ def analyze_job_description(description: str) -> dict[str, Any]:
     preferred: list[str] = []
     for finding in findings:
         context = " ".join(finding["evidence"]).casefold()
-        destination = preferred if any(cue in context for cue in PREFERRED_CUES) else required
+        section = _skill_section(description, finding["skill"])
+        is_preferred = section == "preferred" if section else any(cue in context for cue in PREFERRED_CUES)
+        destination = preferred if is_preferred else required
         destination.append(finding["skill"])
 
     experience_match = EXPERIENCE_PATTERN.search(description)
