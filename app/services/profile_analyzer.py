@@ -101,7 +101,7 @@ OTHER_SECTION_HEADINGS = (
     "what you will do",
     "what you'll do",
     "company overview",
-}
+)
 
 
 def _evidence_snippet(text: str, start: int, end: int, max_length: int = 280) -> str:
