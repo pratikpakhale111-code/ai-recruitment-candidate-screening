@@ -14,6 +14,7 @@ from app.services.profile_analyzer import (
     EXPERIENCE_PATTERN,
     analyze_candidate_resume,
     analyze_job_description,
+    extract_skill_evidence,
     merge_skills,
 )
 from app.services.scoring import BASE_WEIGHTS, score_candidate
@@ -137,6 +138,26 @@ def _merge_findings(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(merged.values())
 
 
+def _grounded_requirement_findings(items: list[Any], source: str) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        skill = item.skill.strip()
+        quote = item.quote.strip()
+        if not skill or not _is_grounded(quote, source):
+            continue
+
+        catalogued_skills = extract_skill_evidence(quote)
+        if catalogued_skills:
+            normalized.extend(
+                {"skill": finding["skill"], "evidence": [quote]}
+                for finding in catalogued_skills
+            )
+        else:
+            normalized.append({"skill": skill, "evidence": [quote]})
+
+    return _merge_findings(normalized)
+
+
 def _baseline_job(description: str) -> dict[str, Any]:
     return {**analyze_job_description(description), "source": "keyword_baseline"}
 
@@ -169,16 +190,8 @@ def _job_requirements_agent(state: ScreeningAgentState) -> dict[str, Any]:
         extracted = model.with_structured_output(
             JobRequirementsOutput, method="function_calling"
         ).invoke(prompt)
-        required_findings = [
-            {"skill": item.skill.strip(), "evidence": [item.quote.strip()]}
-            for item in extracted.required_skills
-            if item.skill.strip() and _is_grounded(item.quote, description)
-        ]
-        preferred_findings = [
-            {"skill": item.skill.strip(), "evidence": [item.quote.strip()]}
-            for item in extracted.preferred_skills
-            if item.skill.strip() and _is_grounded(item.quote, description)
-        ]
+        required_findings = _grounded_requirement_findings(extracted.required_skills, description)
+        preferred_findings = _grounded_requirement_findings(extracted.preferred_skills, description)
         year_match = EXPERIENCE_PATTERN.search(extracted.experience_quote or "")
         experience_quote_valid = _is_grounded(extracted.experience_quote or "", description)
         llm_years_valid = (
