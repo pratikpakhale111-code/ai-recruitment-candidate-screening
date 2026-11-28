@@ -20,6 +20,7 @@ The API is available under `/api/v1`; the interactive Swagger page at `/docs` li
 | Method | Route | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/jobs` | Create a job |
+| `POST` | `/api/v1/jobs/parse-description` | Paste a full job post as plain text and receive an evidence-backed draft for review |
 | `GET` | `/api/v1/jobs` | List jobs |
 | `GET` | `/api/v1/jobs/{job_id}` | Get a job |
 | `POST` | `/api/v1/candidates` | Create a candidate profile |
@@ -33,6 +34,8 @@ The API is available under `/api/v1`; the interactive Swagger page at `/docs` li
 | `POST` | `/api/v1/jobs/{job_id}/screen` | Score and rank active applications for a job |
 | `GET` | `/api/v1/screening-runs/{run_id}` | Retrieve a saved screening run and its evidence |
 
+To parse a copied job posting, send its full text as the raw `text/plain` request body to `POST /api/v1/jobs/parse-description`. The endpoint uses the configured Groq model when available and the keyword baseline otherwise. It returns suggested title, location, required and preferred skills, experience, and source quotes. It does not save the job: the recruiter should review and correct the draft before creating it. The dashboard will provide this as a paste-and-review flow without asking recruiters to construct API JSON.
+
 Resume upload accepts files up to 10 MB and 50 PDF pages. The original file is not saved; extracted text and the supplied filename are kept with the candidate profile for screening. Scanned image-only PDFs are not supported until OCR is added.
 
 The current profile analyzer uses a small exact-keyword skill catalog and evidence snippets. It does not yet understand synonyms beyond listed aliases or judge skill proficiency; review its extracted matches before using them in a screening decision.
@@ -41,7 +44,7 @@ Screening scores use a 60% required-skills, 20% preferred-skills, and 20% experi
 
 ## LLM and agent workflow
 
-`app/agents/screening_workflow.py` defines the LangGraph workflow with job-requirement, candidate-evidence, scoring, and explanation nodes. `app/agents/schemas.py` defines the structured outputs. The graph runs from `POST /api/v1/jobs/{job_id}/screen` and stores its analysis mode with the screening run.
+`app/agents/screening_workflow.py` defines the LangGraph workflow with job-requirement, candidate-evidence, scoring, and explanation nodes. `app/agents/schemas.py` defines the structured outputs. The graph runs during screening at `POST /api/v1/jobs/{job_id}/screen`; the job-requirements agent is also used to parse pasted job postings. Screening stores its analysis mode with the screening run.
 
 The workflow uses LangChain's Groq integration with this model ID. Put your Groq API key in the `LLM_API_KEY` setting in your local `.env` file; do not paste it into source code or commit it:
 

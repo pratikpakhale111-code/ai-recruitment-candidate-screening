@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.schemas import JobAnalysisRead, JobCreate, JobRead
+from app.agents.screening_workflow import analyze_job_posting
+from app.api.schemas import JobAnalysisRead, JobCreate, JobDescriptionDraftRead, JobRead
 from app.db.session import get_db
 from app.models import Job
 from app.services.profile_analyzer import analyze_job_description, merge_skills
@@ -27,6 +30,25 @@ def list_jobs(
 ) -> list[Job]:
     statement = select(Job).order_by(Job.created_at.desc()).offset(offset).limit(limit)
     return list(db.scalars(statement).all())
+
+
+@router.post(
+    "/parse-description",
+    response_model=JobDescriptionDraftRead,
+    summary="Paste a job posting and extract a reviewable draft",
+)
+def parse_job_description(
+    raw_text: Annotated[
+        str,
+        Body(
+            min_length=20,
+            max_length=30_000,
+            media_type="text/plain",
+            description="Paste the full job posting as plain text.",
+        ),
+    ],
+) -> JobDescriptionDraftRead:
+    return JobDescriptionDraftRead(**analyze_job_posting(raw_text))
 
 
 @router.get("/{job_id}", response_model=JobRead)

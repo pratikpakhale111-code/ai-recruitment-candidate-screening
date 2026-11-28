@@ -69,6 +69,23 @@ EXPERIENCE_PATTERN = re.compile(
     r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:professional\s+)?experience\b",
     re.IGNORECASE,
 )
+JOB_TITLE_LABEL_PATTERN = re.compile(
+    r"^\s*[-*•]?\s*(?:job\s+title|position|role)\s*[:\-]\s*(.+?)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+LOCATION_LABEL_PATTERN = re.compile(
+    r"^\s*[-*•]?\s*(?:work\s+)?location\s*[:\-]\s*(.+?)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+NON_TITLE_HEADINGS = {
+    "about the job",
+    "about the role",
+    "job description",
+    "job overview",
+    "overview",
+    "responsibilities",
+    "requirements",
+}
 
 
 def _evidence_snippet(text: str, start: int, end: int, max_length: int = 280) -> str:
@@ -85,6 +102,34 @@ def _evidence_snippet(text: str, start: int, end: int, max_length: int = 280) ->
     if snippet_end - snippet_start < max_length:
         snippet_start = max(0, snippet_end - max_length)
     return snippet[snippet_start:snippet_end].strip()
+
+
+def extract_job_metadata(text: str) -> tuple[str | None, str | None]:
+    """Infer draft title and location from common job-posting headings."""
+    title_match = JOB_TITLE_LABEL_PATTERN.search(text)
+    title = title_match.group(1).strip() if title_match else None
+    if not title:
+        for line in text.splitlines():
+            candidate = re.sub(r"^[\s#>*•-]+", "", line).strip().strip("*_`")
+            if (
+                candidate
+                and len(candidate) <= 120
+                and len(candidate.split()) <= 12
+                and candidate.casefold().rstrip(":") not in NON_TITLE_HEADINGS
+                and not candidate.casefold().startswith(("location:", "company:", "department:"))
+                and not re.search(r"[.!?]", candidate)
+                and not candidate.casefold().startswith(
+                    ("we are looking", "we're looking", "we are seeking", "join our team", "the ideal candidate")
+                )
+            ):
+                title = candidate.rstrip(":")
+                break
+
+    location_match = LOCATION_LABEL_PATTERN.search(text)
+    location = location_match.group(1).strip() if location_match else None
+    if location:
+        location = location[:200]
+    return title[:200] if title else None, location
 
 
 def extract_skill_evidence(text: str) -> list[dict[str, Any]]:
@@ -115,6 +160,7 @@ def _merge_case_insensitive(existing: Iterable[str], additions: Iterable[str]) -
 
 def analyze_job_description(description: str) -> dict[str, Any]:
     findings = extract_skill_evidence(description)
+    title, location = extract_job_metadata(description)
     required: list[str] = []
     preferred: list[str] = []
     for finding in findings:
@@ -130,6 +176,8 @@ def analyze_job_description(description: str) -> dict[str, Any]:
         else []
     )
     return {
+        "title": title,
+        "location": location,
         "required_skills": required,
         "preferred_skills": preferred,
         "skill_evidence": findings,

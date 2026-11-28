@@ -68,6 +68,19 @@ class SkillEvidenceRead(BaseModel):
     evidence: list[str]
 
 
+class JobDescriptionDraftRead(BaseModel):
+    title: str | None
+    description: str
+    location: str | None
+    min_experience_years: float | None
+    required_skills: list[str]
+    preferred_skills: list[str]
+    skill_evidence: list[SkillEvidenceRead]
+    experience_evidence: list[str]
+    analyzer: str
+    review_required: bool = True
+
+
 class JobAnalysisRead(BaseModel):
     job_id: int
     required_skills: list[str]

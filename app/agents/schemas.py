@@ -7,6 +7,8 @@ class SkillEvidence(BaseModel):
 
 
 class JobRequirementsOutput(BaseModel):
+    job_title: str | None = Field(default=None, description="Exact job title in the source, or null if unstated")
+    location: str | None = Field(default=None, description="Exact work location in the source, or null if unstated")
     required_skills: list[SkillEvidence] = Field(description="Skills stated as required or must-have")
     preferred_skills: list[SkillEvidence] = Field(description="Skills explicitly stated as preferred or nice-to-have")
     min_experience_years: float | None = Field(description="Explicit minimum years required, or null")
