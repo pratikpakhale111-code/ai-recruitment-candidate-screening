@@ -75,11 +75,13 @@ MINIMUM_EXPERIENCE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 JOB_TITLE_LABEL_PATTERN = re.compile(
-    r"^\s*[-*•]?\s*(?:job\s+title|position|role)\s*[:\-]\s*(.+?)\s*$",
+    r"^\s*[-•]?\s*(?:\*\*|__)?\s*(?:job\s+title|position|role)\s*[:\-]"
+    r"\s*(?:\*\*|__)?\s*(.+?)\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
 LOCATION_LABEL_PATTERN = re.compile(
-    r"^\s*[-*•]?\s*(?:work\s+)?location\s*[:\-]\s*(.+?)\s*$",
+    r"^\s*[-•]?\s*(?:\*\*|__)?\s*(?:work\s+)?location\s*[:\-]"
+    r"\s*(?:\*\*|__)?\s*(.+?)\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
 NON_TITLE_HEADINGS = {
