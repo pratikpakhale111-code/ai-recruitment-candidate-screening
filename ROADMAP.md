@@ -54,3 +54,4 @@
 |---|---|---|
 | Nov 26 | Explainable weighted scoring and ranked screening runs added; LangGraph job, candidate, scoring, and explanation nodes wired with OpenAI structured outputs and a visible baseline fallback | Configure a no-cost model provider, then improve RAG evidence retrieval |
 | Nov 27 | Completed PDF resume intake with upload-size/page limits, file signature and encryption checks, safe filename handling, text extraction, and no original-file persistence; switched to Groq GPT-OSS 120B, corrected structured extraction, and added grounded explanation safeguards | Add the requested concise AI summary, then improve RAG evidence retrieval |
+| Nov 28 | Reviewed structured job input and baseline analyzer behavior; added skill aliases for Microservices, Spring Boot, and Apache Kafka so description mentions can produce evidence snippets | Rerun job analysis and confirm the description evidence; then add the requested concise AI summary |
