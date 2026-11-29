@@ -79,6 +79,7 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "REST API": ("rest api", "rest apis"),
     "GraphQL": ("graphql",),
     "Git": ("git",),
+    "GitHub": ("github",),
     "Linux": ("linux",),
     "Docker": ("docker",),
     "Kubernetes": ("kubernetes",),
@@ -104,6 +105,10 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 PREFERRED_CUES = ("preferred", "nice to have", "bonus", "desirable", "a plus")
+PRODUCT_FEATURE_PATTERN = re.compile(
+    r"\b(?:implemented|built|developed)\s+(?:an?\s+)?product management\s+"
+    r"(?:and order tracking|feature|module|system|tool)\b", re.IGNORECASE
+)
 EXPERIENCE_PATTERN = re.compile(
     r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:professional\s+)?experience\b",
     re.IGNORECASE,
@@ -198,6 +203,8 @@ def extract_skill_evidence(text: str) -> list[dict[str, Any]]:
             pattern = re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)", re.IGNORECASE)
             for match in pattern.finditer(text):
                 snippet = _evidence_snippet(text, match.start(), match.end())
+                if canonical == "Product Management" and PRODUCT_FEATURE_PATTERN.search(snippet):
+                    continue
                 if snippet and snippet not in evidence:
                     evidence.append(snippet)
         if evidence:
@@ -276,8 +283,19 @@ def analyze_job_description(description: str) -> dict[str, Any]:
     }
 
 
+def candidate_contribution_text(resume_text: str) -> str:
+    """Remove clauses that explicitly assign technical work to another team."""
+    return re.sub(
+        r"(?:^|(?<=[.!?;•]))[ \t]*(?:the|another|a separate)\s+"
+        r"(?:[\w-]+\s+){0,3}team\s+"
+        r"(?:operated|managed|ran|maintained|owned|deployed|used|built)\b"
+        r"[^.!?;•]*?(?=[.!?;•]|\n\s*\n|,\s*(?:(?:while|and|but)\s+)?I\b|\Z)",
+        "\n", resume_text, flags=re.IGNORECASE | re.MULTILINE,
+    )
+
+
 def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
-    findings = extract_skill_evidence(resume_text)
+    findings = extract_skill_evidence(candidate_contribution_text(resume_text))
     experience_matches = list(EXPERIENCE_PATTERN.finditer(resume_text))
     experience_years = (
         max(float(match.group(1)) for match in experience_matches) if experience_matches else None

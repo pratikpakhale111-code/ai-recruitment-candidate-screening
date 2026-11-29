@@ -99,3 +99,4 @@ class CandidateAnalysisRead(BaseModel):
     experience_summary: str | None
     experience_evidence: list[str]
     analyzer: str
+    llm_status: str

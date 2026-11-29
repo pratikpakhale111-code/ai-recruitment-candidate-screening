@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.models import Candidate, Job
-from app.services.profile_analyzer import SKILL_ALIASES, extract_skill_evidence
+from app.services.profile_analyzer import SKILL_ALIASES, candidate_contribution_text, extract_skill_evidence
 
 BASE_WEIGHTS = {
     "required_skills": 0.60,
@@ -69,11 +69,10 @@ def score_candidate(
     skill_evidence: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     candidate_skills = {_normalize_skill(skill) for skill in (candidate.skills or [])}
-    resume_evidence = {
-        _normalize_skill(item["skill"]): item["evidence"]
-        for item in extract_skill_evidence(candidate.resume_text or "")
-    }
-    for item in skill_evidence or []:
+    resume_evidence: dict[str, list[str]] = {}
+    if skill_evidence is None:
+        skill_evidence = extract_skill_evidence(candidate_contribution_text(candidate.resume_text or ""))
+    for item in skill_evidence:
         normalized = _normalize_skill(item.get("skill", ""))
         quotes = item.get("evidence", [])
         if normalized and quotes:

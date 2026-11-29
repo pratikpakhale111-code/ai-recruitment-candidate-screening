@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.screening_workflow import analyze_resume_profile
 from app.api.schemas import CandidateAnalysisRead, CandidateCreate, CandidateRead
 from app.db.session import get_db
 from app.models import Candidate
-from app.services.profile_analyzer import analyze_candidate_resume, merge_skills
 
 router = APIRouter(prefix="/candidates", tags=["candidates"])
 
@@ -48,8 +48,8 @@ def analyze_candidate(candidate_id: int, db: Session = Depends(get_db)) -> Candi
             detail="Upload a resume before analyzing this candidate",
         )
 
-    analysis = analyze_candidate_resume(candidate.resume_text)
-    candidate.skills = merge_skills(candidate.skills, analysis["skills"])
+    analysis = analyze_resume_profile(candidate.id, candidate.resume_text)
+    candidate.skills = analysis["skills"]
     if candidate.experience_years is None:
         candidate.experience_years = analysis["experience_years"]
     if not candidate.experience_summary:
@@ -58,10 +58,11 @@ def analyze_candidate(candidate_id: int, db: Session = Depends(get_db)) -> Candi
 
     return CandidateAnalysisRead(
         candidate_id=candidate.id,
-        skills=candidate.skills,
+        skills=analysis["skills"],
         skill_evidence=analysis["skill_evidence"],
-        experience_years=candidate.experience_years,
-        experience_summary=candidate.experience_summary,
+        experience_years=analysis["experience_years"],
+        experience_summary=analysis["experience_summary"],
         experience_evidence=analysis["experience_evidence"],
         analyzer=analysis["analyzer"],
+        llm_status=analysis["llm_status"],
     )
