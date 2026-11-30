@@ -5,6 +5,7 @@ from typing import Any
 from app.models import Candidate, Job
 from app.services.profile_analyzer import SKILL_ALIASES, candidate_contribution_text, extract_skill_evidence
 
+RUBRIC_VERSION = "1.2"
 BASE_WEIGHTS = {
     "required_skills": 0.60,
     "preferred_skills": 0.20,
@@ -21,6 +22,17 @@ _SKILL_NAMES = {
 def _normalize_skill(value: str) -> str:
     normalized = value.strip().casefold()
     return _SKILL_NAMES.get(normalized, normalized)
+
+
+def unique_criteria(criteria: list[str], exclude: list[str] | None = None) -> list[str]:
+    seen = {_normalize_skill(skill) for skill in exclude or []}
+    result = []
+    for skill in criteria:
+        key = _normalize_skill(skill)
+        if key and key not in seen:
+            result.append(skill.strip())
+            seen.add(key)
+    return result
 
 
 def _score_skill_group(
@@ -120,7 +132,8 @@ def score_candidate(
         else:
             experience_score = 100.0 if required_years <= 0 else min(candidate_years / required_years, 1.0) * 100.0
             experience_status = "meets" if candidate_years >= required_years else "below"
-            matches.append(
+            experience_results = matches if experience_status == "meets" else gaps
+            experience_results.append(
                 {
                     "criterion": "experience_years",
                     "category": "experience",

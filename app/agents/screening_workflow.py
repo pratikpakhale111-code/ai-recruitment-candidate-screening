@@ -20,7 +20,7 @@ from app.services.profile_analyzer import (
     extract_skill_evidence,
     merge_skills,
 )
-from app.services.scoring import BASE_WEIGHTS, score_candidate
+from app.services.scoring import BASE_WEIGHTS, score_candidate, unique_criteria
 from app.settings import settings
 
 MAX_LLM_SOURCE_CHARACTERS = 30_000
@@ -424,10 +424,12 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
 
 def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
     job_analysis = state["job_analysis"]
-    required_skills = merge_skills(state["job"].get("required_skills", []), job_analysis["required_skills"])
-    preferred_skills = merge_skills(state["job"].get("preferred_skills", []), job_analysis["preferred_skills"])
-    required_folded = {skill.casefold() for skill in required_skills}
-    preferred_skills = [skill for skill in preferred_skills if skill.casefold() not in required_folded]
+    saved_job = state["job"]
+    criteria = saved_job if saved_job.get("required_skills") or saved_job.get("preferred_skills") else job_analysis
+    required_skills = criteria.get("required_skills", [])
+    preferred_skills = criteria.get("preferred_skills", [])
+    required_skills = unique_criteria(required_skills)
+    preferred_skills = unique_criteria(preferred_skills, exclude=required_skills)
     min_experience = state["job"].get("min_experience_years")
     if min_experience is None:
         min_experience = job_analysis["min_experience_years"]

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.agents.screening_workflow import get_screening_workflow, initial_screening_state
 from app.db.session import get_db
 from app.models import Application, Job, ScreeningResult, ScreeningRun
-from app.services.scoring import BASE_WEIGHTS
+from app.services.scoring import BASE_WEIGHTS, RUBRIC_VERSION
 
 router = APIRouter(tags=["screening"])
 
@@ -35,6 +35,7 @@ class ScreeningRunRead(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     weights: dict[str, float]
+    rubric_version: str | None
     analysis_mode: str
     llm_status: str
     results: list[ScreeningCandidateRead]
@@ -71,6 +72,7 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
         started_at=run.started_at,
         completed_at=run.completed_at,
         weights=run.criteria_snapshot.get("weights", BASE_WEIGHTS),
+        rubric_version=run.criteria_snapshot.get("rubric_version"),
         analysis_mode=run.criteria_snapshot.get("analysis_mode", "keyword_baseline"),
         llm_status=run.criteria_snapshot.get("llm_status", "unknown"),
         results=response_results,
@@ -122,9 +124,6 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
             detail="No supported screening criteria were found. Add job skills or experience requirements first.",
         )
 
-    job.required_skills = job_analysis["required_skills"]
-    job.preferred_skills = job_analysis["preferred_skills"]
-    job.min_experience_years = job_analysis["min_experience_years"]
     candidate_analyses = {
         analysis["candidate_id"]: analysis for analysis in workflow_result["candidate_analyses"]
     }
@@ -145,6 +144,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
             "preferred_skills": job_analysis["preferred_skills"],
             "min_experience_years": job_analysis["min_experience_years"],
             "weights": BASE_WEIGHTS,
+            "rubric_version": RUBRIC_VERSION,
             "analysis_mode": workflow_result["analysis_mode"],
             "llm_status": workflow_result["llm_status"],
             "llm_successes": workflow_result["llm_successes"],

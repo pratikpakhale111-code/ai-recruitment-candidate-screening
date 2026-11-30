@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from typing import Any
 
 SKILL_ALIASES: dict[str, tuple[str, ...]] = {
-    "Python": ("python",),
+    "Python": ("python", "python programming"),
     "FastAPI": ("fastapi", "fast api"),
     "Django": ("django",),
     "Flask": ("flask",),
@@ -68,6 +68,7 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "SQL": ("sql",),
     "PostgreSQL": ("postgresql", "postgres"),
     "MySQL": ("mysql",),
+    "MongoDB": ("mongodb", "mongo db"),
     "Mixpanel": ("mixpanel",),
     "Google Analytics": ("google analytics", "ga4"),
     "Microservices": ("microservices", "microservice"),
