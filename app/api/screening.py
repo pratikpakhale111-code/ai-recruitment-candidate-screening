@@ -37,6 +37,7 @@ class ScreeningRunRead(BaseModel):
     weights: dict[str, float]
     rubric_version: str | None
     analysis_mode: str
+    analysis_notice: str | None = None
     llm_status: str
     results: list[ScreeningCandidateRead]
     notice: str = "Screening scores support recruiter review; they do not make hiring decisions."
@@ -64,6 +65,11 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
         )
         for result in results
     ]
+    analysis_mode = run.criteria_snapshot.get("analysis_mode", "keyword_baseline")
+    analysis_notice = {
+        "keyword_baseline": "This screening used the keyword baseline. No LLM analysis was used.",
+        "mixed_fallback": "This screening included LLM analysis. Some steps used the baseline fallback.",
+    }.get(analysis_mode)
     return ScreeningRunRead(
         id=run.id,
         job_id=run.job_id,
@@ -73,7 +79,8 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
         completed_at=run.completed_at,
         weights=run.criteria_snapshot.get("weights", BASE_WEIGHTS),
         rubric_version=run.criteria_snapshot.get("rubric_version"),
-        analysis_mode=run.criteria_snapshot.get("analysis_mode", "keyword_baseline"),
+        analysis_mode=analysis_mode,
+        analysis_notice=analysis_notice,
         llm_status=run.criteria_snapshot.get("llm_status", "unknown"),
         results=response_results,
     )

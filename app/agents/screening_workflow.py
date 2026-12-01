@@ -464,13 +464,15 @@ def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
             }
         )
 
-    ranked = sorted(
-        (item for item in scores if item["suitability_score"] is not None),
-        key=lambda item: (-item["suitability_score"], item["candidate_name"].casefold(), item["application_id"]),
+    scored_values = sorted(
+        (item["suitability_score"] for item in scores if item["suitability_score"] is not None),
+        reverse=True,
     )
-    rank_by_application = {item["application_id"]: rank for rank, item in enumerate(ranked, start=1)}
+    rank_by_score = {}
+    for position, value in enumerate(scored_values, start=1):
+        rank_by_score.setdefault(value, position)
     for item in scores:
-        item["rank"] = rank_by_application.get(item["application_id"])
+        item["rank"] = rank_by_score.get(item["suitability_score"])
 
     return {
         "scores": scores,
