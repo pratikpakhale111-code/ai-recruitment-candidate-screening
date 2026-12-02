@@ -21,18 +21,5 @@ class CandidateProfileOutput(BaseModel):
     experience_quote: str = Field(description="Exact quote supporting total years, or empty if none")
 
 
-class GroundedClaim(BaseModel):
-    statement: str = Field(description="A concise, job-related claim")
-    evidence_quotes: list[str] = Field(description="Exact quotes from the provided evidence")
-
-
 class ScreeningExplanationOutput(BaseModel):
-    summary: str = Field(description="Short summary based only on the supplied score and evidence")
-    summary_evidence: list[str] = Field(description="Exact supporting quotes for the summary")
-    strengths: list[GroundedClaim] = Field(description="Supported strengths relevant to the job")
-    considerations: list[GroundedClaim] = Field(
-        description=(
-            "Leave empty. Gaps and unknowns are reported directly from the deterministic scoring result; "
-            "do not pair an absent skill with an unrelated positive resume quote."
-        )
-    )
+    selections: list[int] = Field(description="IDs of up to five supplied evidence passages, one per skill")
