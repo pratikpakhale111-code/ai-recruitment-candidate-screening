@@ -20,6 +20,7 @@ from app.services.profile_analyzer import (
     extract_skill_evidence,
     merge_skills,
 )
+from app.services.resume_retrieval import add_resume_citations
 from app.services.scoring import BASE_WEIGHTS, score_candidate, unique_criteria
 from app.settings import settings
 
@@ -454,6 +455,7 @@ def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
             resume_text=candidate_data.get("resume_text", ""),
         )
         score = score_candidate(job, candidate, skill_evidence=analysis["skill_evidence"])
+        add_resume_citations(candidate_data["candidate_id"], candidate.resume_text, score["evidence"])
         scores.append(
             {
                 "application_id": candidate_data["application_id"],
@@ -500,7 +502,10 @@ def _explanation_agent(state: ScreeningAgentState) -> dict[str, Any]:
             continue
 
         evidence_by_criterion = {
-            evidence["criterion"]: [quote for quote in evidence.get("snippets", []) if quote]
+            evidence["criterion"]: (
+                [citation["quote"] for citation in evidence.get("citations", [])]
+                or [quote for quote in evidence.get("snippets", []) if quote]
+            )
             for evidence in score["evidence"]
             if evidence.get("status") in {"matched", "meets"} and evidence.get("snippets")
         }
