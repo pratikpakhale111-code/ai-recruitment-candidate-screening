@@ -195,7 +195,24 @@ def extract_job_metadata(text: str) -> tuple[str | None, str | None]:
     return title[:200] if title else None, location
 
 
-def extract_skill_evidence(text: str) -> list[dict[str, Any]]:
+SKILL_CREDIT = {"demonstrated": 100, "practical": 75, "listed": 50}
+WORK_ACTION = re.compile(
+    r"^(?:I\s+)?(?:built|developed|wrote|designed|implemented|automated|created|maintained|"
+    r"deployed|integrated|debugged|optimized|analysed|analyzed|delivered|tested|managed|"
+    r"configured|migrated|reconciled|published|led|used)\b", re.I
+)
+
+
+def evidence_level(quote: str) -> str:
+    line = re.sub(r"^[^\w]+", "", quote.strip())
+    if WORK_ACTION.search(line) and len(line.split()) >= 4:
+        return "demonstrated"
+    if re.search(r"\b(?:hands[- ]on|practical experience|worked with|used)\b", line, re.I):
+        return "practical"
+    return "listed"
+
+
+def extract_skill_evidence(text: str, *, prioritize_work: bool = False) -> list[dict[str, Any]]:
     """Find known skill mentions and return short source snippets for review."""
     findings: list[dict[str, Any]] = []
     for canonical, aliases in SKILL_ALIASES.items():
@@ -209,6 +226,8 @@ def extract_skill_evidence(text: str) -> list[dict[str, Any]]:
                 if snippet and snippet not in evidence:
                     evidence.append(snippet)
         if evidence:
+            if prioritize_work:
+                evidence.sort(key=lambda quote: SKILL_CREDIT[evidence_level(quote)], reverse=True)
             findings.append({"skill": canonical, "evidence": evidence[:3]})
     return findings
 
@@ -295,8 +314,35 @@ def candidate_contribution_text(resume_text: str) -> str:
     )
 
 
+def internship_durations(text: str) -> list[dict[str, Any]]:
+    """Keep explicit durations separate, including date rows split by PDF extraction."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    roles = [line for line in lines if re.search(r"\bintern\s*\|", line, re.I)
+             and line.count("|") == 1]
+    dated_roles = [line for line in lines if re.search(r"\b\d{4}\s*[-–—]\s*\w+\s+\d{4}\b", line)]
+    durations = []
+    for index, line in enumerate(lines):
+        match = re.search(r"\b(\d{1,3})[ -]+months?\b", line, re.I)
+        if not match or not int(match[1]):
+            continue
+        context = [line]
+        inferred = False
+        if not re.search(r"\bintern(?:ship)?\b", line, re.I):
+            previous = lines[index - 1] if index else ""
+            if not re.search(r"\bintern(?:ship)?\b", previous, re.I):
+                if len(roles) != 1 or dated_roles != [line]:
+                    continue
+                previous = roles[0]
+                inferred = True
+            if not re.search(r"\b\d{4}\b|^\d+[ -]+months?\b", line, re.I):
+                continue
+            context.insert(0, previous)
+        durations.append({"months": int(match[1]), "evidence": context, "needs_review": inferred})
+    return durations
+
+
 def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
-    findings = extract_skill_evidence(candidate_contribution_text(resume_text))
+    findings = extract_skill_evidence(candidate_contribution_text(resume_text), prioritize_work=True)
     experience_matches = list(EXPERIENCE_PATTERN.finditer(resume_text))
     experience_years = (
         max(float(match.group(1)) for match in experience_matches) if experience_matches else None
@@ -311,6 +357,7 @@ def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
         "skill_evidence": findings,
         "experience_years": experience_years,
         "experience_summary": summary,
+        "internships": internship_durations(resume_text),
         "experience_evidence": experience_evidence,
         "analyzer": "keyword_baseline",
     }

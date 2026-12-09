@@ -9,9 +9,29 @@ An API-first recruitment screening MVP that extracts job-relevant resume evidenc
 3. Install the project dependencies: `python -m pip install -r requirements.txt`.
 4. Copy `.env.example` to `.env` and adjust settings if needed: `copy .env.example .env` (Anaconda Prompt on Windows).
 5. Start the API: `uvicorn app.main:app --reload`.
-6. Open `http://127.0.0.1:8000/docs` for the interactive REST API or `http://127.0.0.1:8000/health` for the health check.
+6. Open [the recruiter dashboard](http://127.0.0.1:8000/dashboard/) or [Swagger](http://127.0.0.1:8000/docs).
+7. On the first local visit, choose a recruiter username and a password of at least 12 characters. Sign in with that account on future visits. The existing jobs and applicants stay in the same database.
+
+Choose **New job** to paste and review a posting. Under **Add candidates**, check saved profiles or select multiple PDF resumes. Review the names suggested from filenames and choose **Add to job**. Successful entries leave the list so you can correct and retry individual failures. **Run screening** ranks active applicants. Choose a candidate to inspect evidence and confirm an advance, hold, or reject decision. **History** shows the notes and decisions for that application, newest first.
 
 The API foundation, SQLAlchemy schema, resume intake, profile analysis, and explainable ranking are implemented. The screening endpoint runs a LangGraph workflow and can use OpenAI's open-weight gpt-oss-120b through Groq when configured; otherwise it reports when it uses the keyword fallback.
+
+The overview suggests a next step using saved screening evidence. It suggests advancing when work examples cover all required skills and any positive experience minimum is met. Missing or limited evidence and jobs with no mandatory criteria prompt a hold. Only reported experience below a stated minimum prompts consideration of rejection, subject to recruiter verification. Preferred skills guide interview questions. Suggestions never change a decision or score.
+
+## Recruiter tools
+
+- **Compare candidates** opens two selectors for the same job and screening run. Choose two screened applicants to compare evidence, scores, gaps, suggestions and actual decisions.
+- **Interview questions** in the Overview tab generates up to five draft questions. It prioritizes required gaps and unverified experience. Groq receives draft questions about job criteria without names or resume text. When model output is unavailable or invalid, the dashboard labels the template fallback.
+- **Export report** includes all active applicants in the latest screening for this job. Choose CSV or use the browser print dialog to save a PDF. The report excludes unscreened candidates and ignores dashboard filters.
+- **Duplicate detection** compares the full extracted resume text within one job, ignoring letter case and whitespace. A renamed duplicate returns HTTP 409. The same person can apply to a different job through saved candidates. An unchanged upload retry with the same `upload_id` returns its existing application.
+
+## Access and caching
+
+The first-account form works only on localhost in development with an empty recruiter table. Run `python -m app.create_recruiter` from a trusted terminal to provision additional recruiters or the first production account. All recruiters share one workspace. Use HTTPS and `ENVIRONMENT=production` on a public host. Sessions expire after eight hours. For Swagger or Postman, sign in with a JSON body containing `username` and `password` at `POST /api/v1/auth/login` and retain the session cookie on subsequent requests.
+
+Point `REDIS_URL` at a private Redis service. For local development with Docker, run `docker run --rm -p 127.0.0.1:6379:6379 redis:7-alpine`. Use a dedicated Redis instance with an appropriate memory limit. Cached model responses may contain resume excerpts. Keys hash the model, schema and prompt. Entries expire after 15 minutes. Redis failures bypass caching for 30 seconds. Scoring, ranking and recruiter decisions are never returned from the model cache.
+
+For tests, install `python -m pip install -r requirements-dev.txt` and run `python -m unittest discover -s tests -v`. The test suite uses an isolated SQLite database, simulated model outputs and a Redis emulator.
 
 ## Current API routes
 
@@ -19,6 +39,12 @@ The API is available under `/api/v1`; the interactive Swagger page at `/docs` li
 
 | Method | Route | Purpose |
 |---|---|---|
+| `GET` | `/api/v1/auth/session` | Check sign-in and first-time setup availability |
+| `POST` | `/api/v1/auth/setup` | Create the first local recruiter |
+| `POST` | `/api/v1/auth/login` | Start a recruiter session |
+| `POST` | `/api/v1/auth/logout` | Revoke the session |
+| `GET` | `/api/v1/cache/status` | Check Redis availability |
+| `POST` | `/api/v1/screening-runs/{run_id}/applications/{application_id}/questions` | Draft interview questions for a screened application |
 | `POST` | `/api/v1/jobs` | Create a job |
 | `POST` | `/api/v1/jobs/parse-description` | Paste a full job post as plain text and receive an evidence-backed draft for review |
 | `GET` | `/api/v1/jobs` | List jobs |
@@ -29,18 +55,27 @@ The API is available under `/api/v1`; the interactive Swagger page at `/docs` li
 | `POST` | `/api/v1/applications` | Link a candidate to a job |
 | `GET` | `/api/v1/applications` | List applications; optionally filter with `?job_id=...` |
 | `POST` | `/api/v1/jobs/{job_id}/applications/upload` | Upload a PDF/DOCX resume, extract text, and create the candidate application |
+| `GET` | `/api/v1/applications/{application_id}/resume` | Read extracted text and check PDF availability for an active application |
+| `GET` | `/api/v1/applications/{application_id}/resume/pdf` | Open the original PDF when available |
 | `POST` | `/api/v1/jobs/{job_id}/analyze` | Extract job skills and experience requirements with source evidence |
 | `POST` | `/api/v1/candidates/{candidate_id}/analyze` | Extract candidate skill and experience mentions with source evidence |
 | `POST` | `/api/v1/jobs/{job_id}/screen` | Score and rank active applications for a job |
 | `GET` | `/api/v1/screening-runs/{run_id}` | Retrieve a saved screening run and its evidence |
+| `GET` | `/api/v1/jobs/{job_id}/review` | Review active applications, decisions, and the latest completed run |
+| `POST` | `/api/v1/applications/{application_id}/decisions` | Record a decision and optional note. Pass the latest decision ID as `previous_decision_id` (0 initially) to detect stale edits |
+| `GET` | `/api/v1/applications/{application_id}/decisions` | Read the decision history |
 
-To parse a copied job posting, send its full text as the raw `text/plain` request body to `POST /api/v1/jobs/parse-description`. The endpoint uses the configured Groq model when available and the keyword baseline otherwise. It returns suggested title, location, required and preferred skills, experience, and source quotes. It does not save the job: the recruiter should review and correct the draft before creating it. The dashboard will provide this as a paste-and-review flow without asking recruiters to construct API JSON.
+To parse a copied job posting, send its full text as the raw `text/plain` request body to `POST /api/v1/jobs/parse-description`. The endpoint uses the configured Groq model when available and the keyword baseline otherwise. It returns suggested title, location, required and preferred skills, experience, and source quotes. Review the draft in the dashboard before saving the job.
 
-Resume upload accepts files up to 10 MB and 50 PDF pages. The original file is not saved; extracted text and the supplied filename are kept with the candidate profile for screening. Scanned image-only PDFs are not supported until OCR is added.
+Select a candidate and open **Resume** to read the full extracted text before or after screening. New PDF uploads also store the original in the database for **Open original PDF**. Earlier uploads and DOCX files have text only. Uploads are limited to 10 MB and 50 PDF pages. Scanned image-only PDFs are unsupported.
+
+Use synthetic resumes for public demos. Keep login credentials, reports, database files and candidate documents private.
 
 The current profile analyzer uses a small exact-keyword skill catalog and evidence snippets. It does not yet understand synonyms beyond listed aliases or judge skill proficiency; review its extracted matches before using them in a screening decision.
 
-Screening scores use a 60% required-skills, 20% preferred-skills, and 20% experience rubric. The weights are normalized across criteria with available data. Unknown experience is excluded from the calculation and shown as unknown, rather than treated as zero. Results include criterion-level matches, gaps, source snippets, and a recruiter-review notice; the score is decision support, not an automated hiring decision.
+Rubric 1.3 weights required skills at 60%, preferred skills at 20%, and experience at 20%. Within each skill category, a work example earns 100% credit, a reported practical use earns 75%, a listed skill earns 50%, and missing evidence earns 0%. These are project defaults based on wording in the evidence. Recruiters can inspect the passages behind each match.
+
+Unknown total experience is flagged for review and excluded from the weighted average. Explicit internship durations appear separately. A duration associated with an internship across separated PDF lines requires confirmation. Saved runs retain their original scores and rubric versions.
 
 ## LLM and agent workflow
 

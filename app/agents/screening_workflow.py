@@ -21,6 +21,8 @@ from app.services.profile_analyzer import (
     merge_skills,
 )
 from app.services.resume_retrieval import add_resume_citations
+from app.services.llm_cache import structured_call
+from app.services.screening_summary import screening_summary
 from app.services.scoring import BASE_WEIGHTS, score_candidate, unique_criteria
 from app.settings import settings
 
@@ -43,18 +45,14 @@ class ScreeningAgentState(TypedDict):
 
 
 def _log_llm_failure(stage: str, error: Exception) -> None:
-    detail = str(error)
-    for secret in {settings.llm_api_key, settings.llm_api_key.strip()} - {""}:
-        detail = detail.replace(secret, "[redacted]")
     status_code = getattr(error, "status_code", None)
     status = f" HTTP {status_code}" if status_code is not None else ""
     logger.warning(
-        "%s %s request failed (%s%s): %s",
+        "%s %s request failed (%s%s)",
         settings.llm_provider.strip().title() or "LLM",
         stage,
         type(error).__name__,
         status,
-        detail[:400],
     )
 
 
@@ -160,9 +158,7 @@ def _job_requirements_agent(state: ScreeningAgentState) -> dict[str, Any]:
         f"JOB DESCRIPTION:\n{description[:MAX_LLM_SOURCE_CHARACTERS]}"
     )
     try:
-        extracted = model.with_structured_output(
-            JobRequirementsOutput, method="function_calling"
-        ).invoke(prompt)
+        extracted = structured_call(model, JobRequirementsOutput, prompt)
         required_findings = _grounded_requirement_findings(extracted.required_skills, description)
         preferred_findings = _grounded_requirement_findings(extracted.preferred_skills, description)
         year_match = EXPERIENCE_PATTERN.search(extracted.experience_quote or "")
@@ -318,9 +314,7 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
             f"RESUME TEXT:\n{resume_text[:MAX_LLM_SOURCE_CHARACTERS]}"
         )
         try:
-            extracted = model.with_structured_output(
-                CandidateProfileOutput, method="function_calling"
-            ).invoke(prompt)
+            extracted = structured_call(model, CandidateProfileOutput, prompt)
             llm_findings = []
             contribution_text = candidate_contribution_text(resume_text)
             aliases = {alias.casefold(): name for name, values in SKILL_ALIASES.items() for alias in values}
@@ -363,6 +357,7 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
             analyses.append(
                 {
                     "skills": skills,
+                    "internships": baseline["internships"],
                     "skill_evidence": findings,
                     "experience_years": year_value,
                     "experience_summary": year_quote,
@@ -484,9 +479,7 @@ def _explanation_agent(state: ScreeningAgentState) -> dict[str, Any]:
                 f"Evidence (ID, skill and passage): {list(enumerate(options))}"
             )
             try:
-                response = model.with_structured_output(
-                    ScreeningExplanationOutput, method="function_calling"
-                ).invoke(prompt)
+                response = structured_call(model, ScreeningExplanationOutput, prompt)
                 for index in response.selections:
                     if 0 <= index < len(options):
                         skill, quote = options[index]
@@ -508,16 +501,9 @@ def _explanation_agent(state: ScreeningAgentState) -> dict[str, Any]:
             skill, quote = options[index]
             selected.setdefault(skill, quote)
 
-        parts = [score["explanation"]]
-        for skill, quote in selected.items():
-            if _normalized_text(quote.strip(" \u2022*-\t\n")) == _normalized_text(skill):
-                parts.append(f"The resume lists {skill}.")
-            else:
-                parts.append(f'{skill} evidence: "{quote.strip()}"')
-        missing = [gap["criterion"] for gap in score["gaps"] if gap["status"] == "missing"]
-        if missing:
-            parts.append("No supporting evidence found for " + ", ".join(missing) + ".")
-        result["explanation"] = " ".join(parts)
+        result["explanation"] = screening_summary(
+            score["matches"], score["gaps"], score["evidence"], selected
+        )
         results.append(result)
 
     total_successes = state["llm_successes"] + successes

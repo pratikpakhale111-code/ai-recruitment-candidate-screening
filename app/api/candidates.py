@@ -25,7 +25,7 @@ def list_candidates(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[Candidate]:
-    statement = select(Candidate).order_by(Candidate.created_at.desc()).offset(offset).limit(limit)
+    statement = select(Candidate).order_by(Candidate.created_at.desc(), Candidate.id.desc()).offset(offset).limit(limit)
     return list(db.scalars(statement).all())
 
 
@@ -62,6 +62,7 @@ def analyze_candidate(candidate_id: int, db: Session = Depends(get_db)) -> Candi
         skill_evidence=analysis["skill_evidence"],
         experience_years=analysis["experience_years"],
         experience_summary=analysis["experience_summary"],
+        internships=analysis["internships"],
         experience_evidence=analysis["experience_evidence"],
         analyzer=analysis["analyzer"],
         llm_status=analysis["llm_status"],

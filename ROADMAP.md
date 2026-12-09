@@ -19,8 +19,8 @@
 | 9 · Dec 3 | AI explanations | Improve grounded summaries of strengths, gaps, and uncertainty, with source quote validation and a deterministic fallback |
 | 10 · Dec 4 | Recruiter dashboard | Paste a job post, review/edit extracted fields, save the job, add candidates, and inspect ranked results with evidence |
 | 11 · Dec 5 | Shortlisting workflow | Recruiter-controlled advance/reject/hold decisions, notes, and a basic decision history |
-| 12 · Dec 6 | Reliability and API handoff | Clear validation/errors, privacy-minded logging, API examples, and a Postman collection |
-| 13 · Dec 7 | Cache and deployment setup | Redis used for a bounded, useful cache; production settings and PaaS deployment configuration |
+| 12 · Dec 6 | Recruiter access and reliability | Authentication, Redis caching and duplicate resume detection |
+| 13 · Dec 7 | Recruiter review tools | Side-by-side comparisons, interview questions and CSV or printable reports |
 | 14 · Dec 8 | Release candidate | Deployed app, sample job/candidates, usable public URL, and setup/deployment documentation |
 | 15 · Dec 9 | Submission package | Final walkthrough, GitHub repository cleanup, project showcase material, and LinkedIn final post |
 
@@ -60,3 +60,6 @@
 | Dec 1 | Verified the four-node screening workflow during a simulated Groq outage. Equal scores share a rank, an empty profile stays unranked, and the saved run reports the keyword fallback. | Add resume evidence retrieval on Day 8. |
 | Dec 2 | Added candidate-specific Chroma passage retrieval. Verified all 21 citations against the original extracted text in live Groq run 16, including Mira's SQL evidence. AWS remained a gap for Mira. | On Day 9, distinguish listed skills from demonstrated work in AI explanations. |
 | Dec 2 (Day 9) | Verified explanations in live Groq run 18. Candidate 1's explanation identified Docker and AWS as listed skills. Mira's cited her Docker project, reported missing AWS evidence, and preserved unknown experience. | Build the recruiter dashboard on Day 10. |
+| Dec 6 (Days 10–11) | Verified job creation, PDF upload, candidate linking, screening, evidence review, and recruiter decisions in the dashboard. Checked saved notes, history, filters, mobile layout, and conflict detection. | Add recruiter access and review tools. |
+| Dec 8 (Days 12–13) | Added recruiter login, duplicate checks, Redis integration, comparisons, interview questions and exports. Tested the cache with a Redis emulator and checked both export formats in Chrome. | Verify live Redis and Groq questions, prepare Postman examples, test PostgreSQL and deploy. |
+| Dec 9 | Verified encrypted Upstash reads and writes with an expiring test entry. Confirmed that the dashboard retries a failed connection check and displays the connected status. | Verify live Groq interview questions, prepare Postman examples, test PostgreSQL and deploy. |

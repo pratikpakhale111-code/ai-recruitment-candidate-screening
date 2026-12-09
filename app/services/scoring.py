@@ -3,9 +3,12 @@ from __future__ import annotations
 from typing import Any
 
 from app.models import Candidate, Job
-from app.services.profile_analyzer import SKILL_ALIASES, candidate_contribution_text, extract_skill_evidence
+from app.services.profile_analyzer import (
+    SKILL_ALIASES, SKILL_CREDIT, candidate_contribution_text, evidence_level,
+    extract_skill_evidence, internship_durations,
+)
 
-RUBRIC_VERSION = "1.2"
+RUBRIC_VERSION = "1.3"
 BASE_WEIGHTS = {
     "required_skills": 0.60,
     "preferred_skills": 0.20,
@@ -57,13 +60,14 @@ def _score_skill_group(
 
         known_count += 1
         if normalized in candidate_skills:
-            matched.append({"criterion": criterion, "category": category, "status": "matched"})
             snippets = resume_evidence.get(normalized, [])
+            level = max((evidence_level(q) for q in snippets), key=SKILL_CREDIT.get, default="listed")
+            match = {"criterion": criterion, "category": category, "status": "matched",
+                     "evidence_level": level, "credit": SKILL_CREDIT[level]}
+            matched.append(match)
             evidence.append(
                 {
-                    "criterion": criterion,
-                    "category": category,
-                    "status": "matched",
+                    **match,
                     "source": "resume" if snippets else "candidate_profile",
                     "snippets": snippets,
                 }
@@ -71,7 +75,7 @@ def _score_skill_group(
         else:
             missing.append({"criterion": criterion, "category": category, "status": "missing"})
 
-    score = 100.0 * len(matched) / known_count if known_count else None
+    score = sum(item["credit"] for item in matched) / known_count if known_count else None
     return score, matched, missing, evidence
 
 
@@ -83,7 +87,7 @@ def score_candidate(
     candidate_skills = {_normalize_skill(skill) for skill in (candidate.skills or [])}
     resume_evidence: dict[str, list[str]] = {}
     if skill_evidence is None:
-        skill_evidence = extract_skill_evidence(candidate_contribution_text(candidate.resume_text or ""))
+        skill_evidence = extract_skill_evidence(candidate_contribution_text(candidate.resume_text or ""), prioritize_work=True)
     for item in skill_evidence:
         normalized = _normalize_skill(item.get("skill", ""))
         quotes = item.get("evidence", [])
@@ -106,6 +110,12 @@ def score_candidate(
     matches = required_matches + preferred_matches
     gaps = required_gaps + preferred_gaps
     evidence = required_evidence + preferred_evidence
+    for internship in internship_durations(candidate.resume_text or ""):
+        evidence.append({
+            "criterion": "internship_duration", "category": "internship", "status": "reported",
+            "months": internship["months"], "needs_review": internship["needs_review"],
+            "source": "resume", "snippets": internship["evidence"],
+        })
 
     experience_score: float | None = None
     required_years = job.min_experience_years
@@ -117,6 +127,7 @@ def score_candidate(
                     "criterion": "experience_years",
                     "category": "experience",
                     "status": "unknown",
+                    "review_required": True,
                     "required_years": required_years,
                 }
             )

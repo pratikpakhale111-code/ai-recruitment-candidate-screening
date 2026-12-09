@@ -1,17 +1,43 @@
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.agents.screening_workflow import get_screening_workflow, initial_screening_state
 from app.db.session import get_db
+from app.api.applications import DecisionRead
 from app.models import Application, Job, ScreeningResult, ScreeningRun
 from app.services.scoring import BASE_WEIGHTS, RUBRIC_VERSION
+from app.services.interview import interview_guide
+from app.services.llm_cache import cache_available
+from app.services.screening_summary import recommendation, screening_summary
 
 router = APIRouter(tags=["screening"])
+
+
+@router.get("/cache/status")
+def cache_status():
+    return {"redis_available": cache_available()}
+
+
+@router.post("/screening-runs/{run_id}/applications/{application_id}/questions")
+def questions(run_id: int, application_id: int, db: Session = Depends(get_db)):
+    result = db.scalar(select(ScreeningResult).join(ScreeningResult.application).where(
+        ScreeningResult.screening_run_id == run_id, ScreeningResult.application_id == application_id,
+        Application.status == "active",
+    ))
+    if result is None:
+        raise HTTPException(404, "No screening result for this application in this run.")
+    return interview_guide(result.matches, result.gaps)
+
+
+class ReviewSuggestion(BaseModel):
+    action: Literal["advance", "hold", "reject"]
+    reason: str
+    follow_up: str
 
 
 class ScreeningCandidateRead(BaseModel):
@@ -25,6 +51,11 @@ class ScreeningCandidateRead(BaseModel):
     gaps: list[dict[str, Any]]
     evidence: list[dict[str, Any]]
     explanation: str
+
+    @computed_field
+    @property
+    def recommendation(self) -> ReviewSuggestion:
+        return ReviewSuggestion(**recommendation(self.matches, self.gaps))
 
 
 class ScreeningRunRead(BaseModel):
@@ -147,6 +178,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
         job_id=job_id,
         status="running",
         criteria_snapshot={
+            "summary_version": 2,
             "required_skills": job_analysis["required_skills"],
             "preferred_skills": job_analysis["preferred_skills"],
             "min_experience_years": job_analysis["min_experience_years"],
@@ -191,3 +223,40 @@ def get_screening_run(run_id: int, db: Session = Depends(get_db)) -> ScreeningRu
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Screening run not found")
     return _run_response(db, run)
+
+
+@router.get("/jobs/{job_id}/review")
+def review_job(job_id: int, db: Session = Depends(get_db)):
+    """Return all active applicants, including those added since the last screening."""
+    if db.get(Job, job_id) is None:
+        raise HTTPException(404, "Job not found")
+    run = db.scalar(
+        select(ScreeningRun)
+        .where(ScreeningRun.job_id == job_id, ScreeningRun.status == "completed")
+        .order_by(ScreeningRun.id.desc()).limit(1)
+    )
+    applications = db.scalars(
+        select(Application).options(joinedload(Application.candidate), selectinload(Application.decisions))
+        .where(Application.job_id == job_id, Application.status == "active")
+        .order_by(Application.id)
+    ).all()
+    review = _run_response(db, run) if run else None
+    if review and run.criteria_snapshot.get("summary_version") != 2:
+        for result in review.results:
+            result.explanation = screening_summary(result.matches, result.gaps, result.evidence)
+    return {
+        "run": review,
+        "current_rubric_version": RUBRIC_VERSION,
+        "applications": [
+            {
+                "id": item.id,
+                "candidate_id": item.candidate_id,
+                "name": item.candidate.full_name,
+                "email": item.candidate.email,
+                "decision": item.decision_status,
+                "history": [DecisionRead.model_validate(entry) for entry in
+                            sorted(item.decisions, key=lambda entry: entry.id, reverse=True)],
+            }
+            for item in applications
+        ],
+    }

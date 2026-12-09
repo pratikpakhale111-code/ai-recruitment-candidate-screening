@@ -91,12 +91,19 @@ class JobAnalysisRead(BaseModel):
     analyzer: str
 
 
+class InternshipRead(BaseModel):
+    months: int
+    evidence: list[str]
+    needs_review: bool
+
+
 class CandidateAnalysisRead(BaseModel):
     candidate_id: int
     skills: list[str]
     skill_evidence: list[SkillEvidenceRead]
     experience_years: float | None
     experience_summary: str | None
+    internships: list[InternshipRead] = Field(default_factory=list)
     experience_evidence: list[str]
     analyzer: str
     llm_status: str

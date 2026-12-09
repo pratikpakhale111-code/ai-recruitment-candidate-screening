@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -64,6 +64,30 @@ class Application(Base):
     decisions: Mapped[list[RecruiterDecision]] = relationship(
         back_populates="application", cascade="all, delete-orphan"
     )
+
+
+class ResumePDF(Base):
+    __tablename__ = "resume_pdfs"
+
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True)
+    contents: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ResumeFingerprint(Base):
+    __tablename__ = "resume_fingerprints"
+
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), unique=True)
+
+
+class ResumeUploadRequest(Base):
+    """Tie retries of one dashboard upload to the application it created."""
+
+    __tablename__ = "resume_upload_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
 
 
 class ScreeningRun(Base):
