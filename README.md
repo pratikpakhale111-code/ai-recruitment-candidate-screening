@@ -1,20 +1,53 @@
 # AI Recruitment & Candidate Screening System
 
-An API-first recruitment screening MVP that extracts job-relevant resume evidence, compares it with a job description, ranks candidates transparently, and leaves shortlist decisions with the recruiter.
+Shortlist helps recruiters compare resumes against a job description. Each match links to the original resume text so a reviewer can check the evidence, ask follow-up questions and record a decision.
+
+[Live dashboard](https://recruitment-screening-pwdo.onrender.com/dashboard/) · [Swagger API docs](https://recruitment-screening-pwdo.onrender.com/docs) · [Health check](https://recruitment-screening-pwdo.onrender.com/health) · [Postman collection](postman/recruitment.postman_collection.json) · [Development log](ROADMAP.md)
+
+## Evaluator walkthrough
+
+The hosted demo requires the recruiter credentials shared privately by the project owner. The service may take a minute to wake up. Use the synthetic applicants in the shared demo workspace.
+
+1. Sign in, select **Backend Developer (demo)** and open **Job details**. The role requires Python, SQL and two years of experience. Docker is preferred.
+2. Choose **Run screening**. Check the analysis mode above the results to see whether the model or keyword fallback supplied the evidence.
+3. Select **Demo Applicant A**. Open **Evidence** and find the SQL example about monthly reports. Check the same sentence under **Resume**.
+4. Select **Compare candidates**. Applicant B describes SQL work but gives no total years of experience. Look for an unverified experience requirement. Open **Interview questions** to see what the recruiter could ask next.
+5. On a demo profile, choose **Hold** or **Advance**, add a note and confirm. Reopen **History** to verify the saved decision. **Export report** provides CSV and print-to-PDF options.
+
+![Recruiter dashboard showing two synthetic applicants, a saved decision and a score breakdown](docs/recruiter-dashboard.png)
+
+The screenshot shows a local walkthrough with the same synthetic profiles as the hosted demo. In this run, Applicant B received 37.5 points. SQL covered one of two required skills, Docker had no evidence, and the experience category was unscored. The weighted calculation was `(50 × 0.60 + 0 × 0.20) / 0.80 = 37.5`. The recruiter recorded a hold to clarify the missing information.
+
+## How screening works
+
+FastAPI receives a job and applicant profiles. LangGraph coordinates four steps for each run.
+
+| Step | What happens |
+|---|---|
+| Job requirements | LangChain requests structured fields from Groq. The recruiter can edit the job draft before saving. |
+| Candidate evidence | The workflow checks extracted quotes against the resume and filters mentions attributed to other teams. |
+| Scoring and retrieval | Python calculates the weighted scores and ranks. Chroma retrieves supporting passages from each applicant's own resume using hashed term vectors. |
+| Explanation | The model can select evidence passages. Python formats the summary and suggests a next step. The recruiter records the decision separately. |
+
+The Render deployment uses PostgreSQL for application records and Upstash Redis for short-lived model responses.
 
 ## Start locally
 
-1. Activate the Conda environment you already created: `conda activate aiproject`.
-2. Use Python 3.11 or newer in that environment: `python --version`.
-3. Install the project dependencies: `python -m pip install -r requirements.txt`.
-4. Copy `.env.example` to `.env` and adjust settings if needed: `copy .env.example .env` (Anaconda Prompt on Windows).
-5. Start the API: `uvicorn app.main:app --reload`.
-6. Open [the recruiter dashboard](http://127.0.0.1:8000/dashboard/) or [Swagger](http://127.0.0.1:8000/docs).
-7. On the first local visit, choose a recruiter username and a password of at least 12 characters. Sign in with that account on future visits. The existing jobs and applicants stay in the same database.
+For a fresh checkout on Windows, run these commands in Anaconda Prompt. Skip the environment creation step if you already have `aiproject`.
+
+```bat
+git clone https://github.com/pratikpakhale111-code/ai-recruitment-candidate-screening.git
+cd ai-recruitment-candidate-screening
+conda create -n aiproject python=3.11 -y
+conda activate aiproject
+python -m pip install -r requirements.txt
+if not exist .env copy .env.example .env
+python -m uvicorn app.main:app --reload
+```
+
+Open the [local dashboard](http://127.0.0.1:8000/dashboard/) or [local Swagger docs](http://127.0.0.1:8000/docs). On the first local visit, choose a username and a password of at least 12 characters. The default setup uses SQLite and can run with keyword matching. Configure Groq and Redis as described below for the full workflow.
 
 Choose **New job** to paste and review a posting. Under **Add candidates**, check saved profiles or select multiple PDF resumes. Review the names suggested from filenames and choose **Add to job**. Successful entries leave the list so you can correct and retry individual failures. **Run screening** ranks active applicants. Choose a candidate to inspect evidence and confirm an advance, hold, or reject decision. **History** shows the notes and decisions for that application, newest first.
-
-The API foundation, SQLAlchemy schema, resume intake, profile analysis, and explainable ranking are implemented. The screening endpoint runs a LangGraph workflow and can use OpenAI's open-weight gpt-oss-120b through Groq when configured; otherwise it reports when it uses the keyword fallback.
 
 The overview suggests a next step using saved screening evidence. It suggests advancing when work examples cover all required skills and any positive experience minimum is met. Missing or limited evidence and jobs with no mandatory criteria prompt a hold. Only reported experience below a stated minimum prompts consideration of rejection, subject to recruiter verification. Preferred skills guide interview questions. Suggestions never change a decision or score.
 
@@ -108,7 +141,7 @@ Render's free PostgreSQL instance expires after 30 days. Schedule the evaluation
 
 ## Run the Postman walkthrough
 
-Import `postman/recruitment.postman_collection.json` into Postman. Select a private environment with local values for `username`, `password`, and `baseUrl` (for example, `http://127.0.0.1:8000`). Run the collection in order with cookies enabled. Each run creates a new synthetic job and two applicants and uses their returned IDs for screening and interview questions.
+Import the [Postman collection](postman/recruitment.postman_collection.json). Create a private environment with local values for `username`, `password` and `baseUrl`. Use `http://127.0.0.1:8000` locally or `https://recruitment-screening-pwdo.onrender.com` for the hosted demo. Run all 12 requests in order with cookies enabled. Each run creates a new synthetic job and two applicants and uses their returned IDs for screening and interview questions.
 
 ## Project layout
 
