@@ -93,7 +93,22 @@ Restart the API after changing settings. With no API key, the LangGraph workflow
 
 ## Database
 
+No PostgreSQL installation is required for local dashboard use. To repeat the PostgreSQL integration tests, set `TEST_POSTGRES_URL` to a disposable PostgreSQL database using a `postgresql+psycopg://` URL and run `python -m unittest discover -s tests -v`. The test account needs permission to create and remove test schemas. Without this variable the suite runs on SQLite.
+
 SQLAlchemy supports both databases through the same models. The local quick start uses SQLite, so you can run the project without a separate database service. PostgreSQL is supported through `DATABASE_URL` and is the intended deployment database. To use PostgreSQL locally, set a connection string such as `postgresql+psycopg://USER:PASSWORD@localhost:5432/ai_recruitment` in `.env` and make sure the PostgreSQL server and database are available.
+
+## Deploy the evaluator demo on Render
+
+1. In Render, create a **Blueprint** from the GitHub branch containing `render.yaml`. Review the proposed free web service and free PostgreSQL database. The database accepts internal connections from the service.
+2. Enter `RECRUITER_USERNAME` and `RECRUITER_PASSWORD` for the evaluator account. Use a username of 3–80 letters, numbers, underscores, dots, @ signs or hyphens and a password of 12–200 characters. Enter the Upstash TLS connection string as `REDIS_URL` and the Groq key as `LLM_API_KEY` in Render. The Blueprint supplies the database URL.
+3. Apply the Blueprint. On first startup the service creates the schema, the recruiter account, and a synthetic job with two sample candidates. Repeated starts preserve saved work. Local SQLite data stays on your computer.
+4. From the service's assigned HTTPS address, visit `/health`, open `/dashboard/`, sign in and run screening on **Backend Developer (demo)**. Open interview questions, compare both results and export a report. Use the same host with `/docs` for Swagger. Share the dashboard URL and provide evaluator credentials privately.
+
+Render's free PostgreSQL instance expires after 30 days. Schedule the evaluation within that window. [Render free service details](https://render.com/docs/free)
+
+## Run the Postman walkthrough
+
+Import `postman/recruitment.postman_collection.json` into Postman. Select a private environment with local values for `username`, `password`, and `baseUrl` (for example, `http://127.0.0.1:8000`). Run the collection in order with cookies enabled. Each run creates a new synthetic job and two applicants and uses their returned IDs for screening and interview questions.
 
 ## Project layout
 

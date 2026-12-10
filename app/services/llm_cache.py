@@ -35,8 +35,8 @@ def cache_available():
     return bool(_call("ping"))
 
 
-def structured_call(model, schema, prompt: str):
-    payload = json.dumps([settings.llm_provider, settings.llm_model, schema.model_json_schema(), prompt],
+def structured_call(model, schema, prompt: str, *, method: str = "function_calling"):
+    payload = json.dumps([settings.llm_provider, settings.llm_model, method, schema.model_json_schema(), prompt],
                          sort_keys=True).encode()
     key = "shortlist:v1:" + hashlib.sha256(payload).hexdigest()
     cached = _call("get", key)
@@ -45,6 +45,6 @@ def structured_call(model, schema, prompt: str):
             return schema.model_validate_json(cached)
         except ValueError:
             pass
-    answer = model.with_structured_output(schema, method="function_calling").invoke(prompt)
+    answer = model.with_structured_output(schema, method=method).invoke(prompt)
     _call("setex", key, TTL, answer.model_dump_json())
     return answer

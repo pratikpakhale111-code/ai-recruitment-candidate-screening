@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -8,6 +9,7 @@ from redis import ConnectionError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.agents.schemas import ScreeningExplanationOutput
 from app.api.auth import LoginSession
@@ -21,7 +23,19 @@ from app.settings import settings
 
 class RecruiterTests(unittest.TestCase):
     def setUp(self):
-        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        if url := os.getenv("TEST_POSTGRES_URL"):
+            schema = "test_" + uuid4().hex
+            admin = create_engine(url)
+            self.addCleanup(admin.dispose)
+            with admin.begin() as conn:
+                conn.execute(CreateSchema(schema))
+            def drop_schema():
+                with admin.begin() as conn:
+                    conn.execute(DropSchema(schema, cascade=True))
+            self.addCleanup(drop_schema)
+            engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+        else:
+            engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
         Base.metadata.create_all(engine)
         self.sessions = sessionmaker(engine, expire_on_commit=False)
 
@@ -78,8 +92,9 @@ class RecruiterTests(unittest.TestCase):
             parser.return_value = ("renamed.pdf","python  SQL")
             self.assertEqual(upload(1, {"full_name":"Other"}).status_code, 409)
             self.assertEqual(len(self.get("candidates").json()), 1)
-            self.assertEqual(upload(2, {"full_name":"Other"}).status_code, 201)
-            self.assertEqual(self.post("applications",json={"job_id":1,"candidate_id":2}).status_code,409)
+            other = upload(2, {"full_name":"Other"})
+            self.assertEqual(other.status_code, 201)
+            self.assertEqual(self.post("applications",json={"job_id":1,"candidate_id":other.json()["candidate_id"]}).status_code,409)
         decision = self.post("applications/1/decisions", json={"decision":"hold","recruiter_name":"spoof"})
         self.assertEqual(decision.json()["recruiter_name"],"reviewer")
         self.assertEqual(self.get("applications/1/resume/pdf").content,b"%PDF-test")
