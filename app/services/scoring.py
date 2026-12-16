@@ -4,12 +4,14 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.models import Candidate, Job
+from app.services.criteria import alternatives
+from app.services.qualifications import education_evidence, project_evidence
 from app.services.profile_analyzer import (
     SKILL_ALIASES, SKILL_CREDIT, candidate_contribution_text, evidence_level,
     extract_skill_evidence, internship_durations,
 )
 
-RUBRIC_VERSION = "1.3"
+RUBRIC_VERSION = "1.5"
 BASE_WEIGHTS = {
     "required_skills": 0.60,
     "preferred_skills": 0.20,
@@ -38,14 +40,40 @@ def _normalize_skill(value: str) -> str:
 
 
 def unique_criteria(criteria: list[str], exclude: list[str] | None = None) -> list[str]:
-    seen = {_normalize_skill(skill) for skill in exclude or []}
+    def signature(skill):
+        return frozenset(_normalize_skill(option) for option in alternatives(skill))
+
+    seen = {signature(skill) for skill in exclude or []}
     result = []
     for skill in criteria:
-        key = _normalize_skill(skill)
+        key = signature(skill)
         if key and key not in seen:
             result.append(skill.strip())
             seen.add(key)
     return result
+
+
+# One-way relationships. Generic API experience does not establish use of an AI API.
+_RELATED = {
+    "api": ("REST API", "AI API", "GraphQL"),
+    "portfolio": ("Design Portfolio",),
+    "similar automation tool": ("Workato", "Pipedream", "IFTTT"),
+    "github": ("GitHub link",),
+}
+
+
+def _best_evidence(criterion, candidate_skills, resume_evidence):
+    best = None
+    for option in alternatives(criterion):
+        for skill in (option, *_RELATED.get(_normalize_skill(option), ())):
+            key = _normalize_skill(skill)
+            if key not in candidate_skills:
+                continue
+            snippets = resume_evidence.get(key, [])
+            level = max((evidence_level(q) for q in snippets), key=SKILL_CREDIT.get, default="listed")
+            if best is None or SKILL_CREDIT[level] > SKILL_CREDIT[best[1]]:
+                best = skill, level, snippets
+    return best
 
 
 def _score_skill_group(
@@ -63,16 +91,16 @@ def _score_skill_group(
     evidence: list[dict[str, Any]] = []
     known_count = 0
     for criterion in criteria:
-        normalized = _normalize_skill(criterion)
         if not has_profile_data:
             missing.append({"criterion": criterion, "category": category, "status": "unknown"})
             continue
 
         known_count += 1
-        if normalized in candidate_skills:
-            snippets = resume_evidence.get(normalized, [])
-            level = max((evidence_level(q) for q in snippets), key=SKILL_CREDIT.get, default="listed")
+        best = _best_evidence(criterion, candidate_skills, resume_evidence)
+        if best:
+            skill, level, snippets = best
             match = {"criterion": criterion, "category": category, "status": "matched",
+                     "matched_skill": skill, "alternatives": alternatives(criterion),
                      "evidence_level": level, "credit": SKILL_CREDIT[level]}
             matched.append(match)
             evidence.append(
@@ -97,12 +125,14 @@ def score_candidate(
     candidate_skills = {_normalize_skill(skill) for skill in (candidate.skills or [])}
     resume_evidence: dict[str, list[str]] = {}
     if skill_evidence is None:
-        skill_evidence = extract_skill_evidence(candidate_contribution_text(candidate.resume_text or ""), prioritize_work=True)
+        contribution = candidate_contribution_text(candidate.resume_text or "")
+        skill_evidence = extract_skill_evidence(contribution, prioritize_work=True) + project_evidence(contribution)
     for item in skill_evidence:
         normalized = _normalize_skill(item.get("skill", ""))
         quotes = item.get("evidence", [])
         if normalized and quotes:
             resume_evidence[normalized] = list(dict.fromkeys(resume_evidence.get(normalized, []) + quotes))
+    candidate_skills.update(resume_evidence)
     has_profile_data = bool(candidate_skills or candidate.resume_text)
 
     required_score, required_matches, required_gaps, required_evidence = _score_skill_group(
@@ -120,15 +150,25 @@ def score_candidate(
     matches = required_matches + preferred_matches
     gaps = required_gaps + preferred_gaps
     evidence = required_evidence + preferred_evidence
+    qualifications = education_evidence(candidate.resume_text or "")
+    for requirement in getattr(job, "education_requirements", []):
+        found = [row for row in qualifications if row["degree"] in requirement["degrees"]]
+        evidence.append({
+            "category": "education", "criterion": "Education", "status": "review",
+            "requirement": requirement["quote"], "priority": requirement["category"],
+            "degrees": [row["degree"] for row in found], "needs_review": True,
+            "source": "resume", "snippets": [quote for row in (found or qualifications) for quote in row["evidence"]],
+        })
     for internship in internship_durations(candidate.resume_text or ""):
         evidence.append({
             "criterion": "internship_duration", "category": "internship", "status": "reported",
             "months": internship["months"], "needs_review": internship["needs_review"],
+            "date_range": internship.get("date_range"),
             "source": "resume", "snippets": internship["evidence"],
         })
 
     experience_score: float | None = None
-    required_years = job.min_experience_years
+    required_years = job.min_experience_years or None
     candidate_years = candidate.experience_years
     if required_years is not None:
         if candidate_years is None:
@@ -151,7 +191,7 @@ def score_candidate(
                 }
             )
         else:
-            experience_score = 100.0 if required_years <= 0 else min(candidate_years / required_years, 1.0) * 100.0
+            experience_score = min(candidate_years / required_years, 1.0) * 100.0
             experience_status = "meets" if candidate_years >= required_years else "below"
             experience_results = matches if experience_status == "meets" else gaps
             experience_results.append(

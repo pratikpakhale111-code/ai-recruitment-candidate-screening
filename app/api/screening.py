@@ -156,7 +156,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
     )
     workflow_result = get_screening_workflow().invoke(workflow_input)
     job_analysis = workflow_result["job_analysis"]
-    if not job_analysis["required_skills"] and not job_analysis["preferred_skills"] and job_analysis["min_experience_years"] is None:
+    if not any(job_analysis[key] for key in ("required_skills", "preferred_skills", "min_experience_years")):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No supported screening criteria were found. Add job skills or experience requirements first.",
@@ -179,6 +179,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
         status="running",
         criteria_snapshot={
             "summary_version": 2,
+            "education_requirements": job_analysis.get("education_requirements", []),
             "required_skills": job_analysis["required_skills"],
             "preferred_skills": job_analysis["preferred_skills"],
             "min_experience_years": job_analysis["min_experience_years"],
@@ -247,6 +248,11 @@ def review_job(job_id: int, db: Session = Depends(get_db)):
             result.explanation = screening_summary(result.matches, result.gaps, result.evidence)
     return {
         "job_status": job.status,
+        "requirements_changed": bool(run and (job.required_skills or job.preferred_skills) and (
+            job.required_skills != run.criteria_snapshot.get("required_skills")
+            or job.preferred_skills != run.criteria_snapshot.get("preferred_skills")
+            or (job.min_experience_years or 0) != (run.criteria_snapshot.get("min_experience_years") or 0)
+        )),
         "run": review,
         "current_rubric_version": RUBRIC_VERSION,
         "applications": [

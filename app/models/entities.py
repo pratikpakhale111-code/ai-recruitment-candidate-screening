@@ -25,6 +25,11 @@ class Job(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
+    @property
+    def education_requirements(self):
+        from app.services.criteria import education_requirements
+        return education_requirements(self.description)
+
     applications: Mapped[list[Application]] = relationship(back_populates="job", cascade="all, delete-orphan")
     screening_runs: Mapped[list[ScreeningRun]] = relationship(back_populates="job", cascade="all, delete-orphan")
 

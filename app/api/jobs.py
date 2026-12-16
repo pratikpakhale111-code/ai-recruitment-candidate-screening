@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,7 +10,7 @@ from app.api.schemas import JobAnalysisRead, JobCreate, JobDescriptionDraftRead,
 from app.db.session import get_db
 from app.models import Job
 from app.services.job_state import writable_job
-from app.services.profile_analyzer import analyze_job_description, merge_skills
+from app.services.scoring import unique_criteria
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -71,15 +72,35 @@ def change_job_status(job_id: int, status: Annotated[Literal["open", "archived"]
     return job
 
 
+class ReviewedRequirements(BaseModel):
+    required_skills: list[str] = Field(max_length=100)
+    preferred_skills: list[str] = Field(max_length=100)
+    min_experience_years: float | None = Field(ge=0, le=80)
+
+
+@router.patch("/{job_id}/requirements", response_model=JobRead)
+def save_requirements(job_id: int, payload: ReviewedRequirements, db: Session = Depends(get_db)) -> Job:
+    """Apply a reviewed draft to future runs without changing any past results."""
+    job = writable_job(db, job_id)
+    required = unique_criteria(payload.required_skills)
+    preferred = unique_criteria(payload.preferred_skills, exclude=required)
+    if not (required or preferred or payload.min_experience_years):
+        raise HTTPException(422, "Add at least one skill or a positive experience minimum.")
+    job.required_skills, job.preferred_skills = required, preferred
+    job.min_experience_years = payload.min_experience_years
+    db.commit()
+    return job
+
+
 @router.post("/{job_id}/analyze", response_model=JobAnalysisRead)
 def analyze_job(job_id: int, db: Session = Depends(get_db)) -> JobAnalysisRead:
     job = writable_job(db, job_id)
 
-    analysis = analyze_job_description(job.description)
-    job.required_skills = merge_skills(job.required_skills, analysis["required_skills"])
-    job.preferred_skills = merge_skills(job.preferred_skills, analysis["preferred_skills"])
-    required_folded = {skill.casefold() for skill in job.required_skills}
-    job.preferred_skills = [skill for skill in job.preferred_skills if skill.casefold() not in required_folded]
+    analysis = analyze_job_posting(job.description)
+    # Never expand a reviewed choice into separate criteria on subsequent calls.
+    if not job.required_skills and not job.preferred_skills:
+        job.required_skills = analysis["required_skills"]
+        job.preferred_skills = analysis["preferred_skills"]
     if job.min_experience_years is None:
         job.min_experience_years = analysis["min_experience_years"]
 
@@ -91,5 +112,6 @@ def analyze_job(job_id: int, db: Session = Depends(get_db)) -> JobAnalysisRead:
         skill_evidence=analysis["skill_evidence"],
         min_experience_years=job.min_experience_years,
         experience_evidence=analysis["experience_evidence"],
+        education_requirements=analysis["education_requirements"],
         analyzer=analysis["analyzer"],
     )

@@ -21,7 +21,7 @@ def interview_guide(matches: list[dict], gaps: list[dict], *, application_id: in
             continue
         if category not in ("required_skill", "preferred_skill"):
             continue
-        skill = item["criterion"]
+        skill = item.get("matched_skill", item["criterion"])
         if item["status"] != "matched":
             order, question = 1, f"What experience, if any, do you have with {skill} or a similar tool or method?"
         elif item.get("evidence_level") != "demonstrated":

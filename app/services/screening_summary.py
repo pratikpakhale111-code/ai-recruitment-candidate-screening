@@ -2,6 +2,8 @@
 
 import re
 
+from app.services.resume_text import list_text
+
 
 def _join(names: list[str]) -> str:
     if len(names) < 3:
@@ -30,7 +32,7 @@ def _work_example(items: list[dict], selected: dict[str, str]) -> str | None:
         if preferred in quotes:
             quotes.insert(0, preferred)
         for quote in quotes:
-            line = " ".join(quote.split()).lstrip("\u2022*- ")
+            line = list_text(" ".join(quote.split()))
             if len(line) <= 145 and re.fullmatch(
                 r"(Built|Developed|Designed|Implemented|Led|Created|Wrote|Managed|Automated|Delivered|Maintained) [^.!?]+\.",
                 line,
@@ -44,7 +46,12 @@ def _skills(items: list[dict], category: str) -> list[dict]:
 
 
 def _names(items: list[dict]) -> str:
-    names = [item["criterion"] for item in items]
+    names = [item.get("matched_skill", item["criterion"]) for item in items]
+    names = [{"AI project": "an AI project", "Automation project": "an automation project",
+              "API": "APIs", "Communication": "communication", "Problem-solving": "problem-solving",
+              "GitHub link or Portfolio": "a GitHub link or portfolio",
+              "Prompt writing or AI API": "prompt writing or AI API use"}.get(name, name)
+             if "Similar automation tool" not in name else "workflow automation tools" for name in names]
     if len(names) > 5:
         names = names[:4] + [f"{len(names) - 4} other skills"]
     return _join(names)
@@ -70,10 +77,16 @@ def screening_summary(matches: list[dict], gaps: list[dict], evidence: list[dict
     for category, label in (("required_skill", "required"), ("preferred_skill", "preferred")):
         missing = _skills(gaps, category)
         if missing:
-            noun = "skill" if len(missing) == 1 else "skills"
-            parts.append(f"The profile does not mention {_names(missing)} ({label} {noun}).")
+            parts.append(f"The review found no evidence for {_names(missing)} ({label}).")
+    for entry in _skills(evidence, "education"):
+        if entry["degrees"]:
+            parts.append(f"The resume mentions {_join(entry['degrees'])}. Verify the education requirement separately.")
+        else:
+            parts.append("The education requirement needs recruiter review.")
     for entry in _skills(evidence, "internship"):
-        if entry["needs_review"]:
+        if entry.get("date_range"):
+            parts.append(f"Internship dates span {entry['months']} calendar months. Confirm the duration.")
+        elif entry["needs_review"]:
             parts.append(f"The resume mentions a {entry['months']}-month period that may refer to the internship.")
         else:
             parts.append(f"The resume reports a {entry['months']}-month internship.")
@@ -102,8 +115,15 @@ def recommendation(matches: list[dict], gaps: list[dict]) -> dict[str, str]:
         reasons.append(f"Evidence is missing for {_names(missing)}.")
     if limited:
         reasons.append(f"Specific work examples are needed for {_names(limited)}.")
-    if missing or limited:
-        questions.append(f"Ask the candidate to describe their own contribution to a project using {_names(missing + limited)}.")
+    if missing:
+        if {m["criterion"].casefold() for m in missing} == {"api", "json"}:
+            questions.append("Ask the candidate to walk through an API request and explain how to read its JSON response.")
+        elif len(missing) == 1 and missing[0]["criterion"].casefold() in {"api", "apis"}:
+            questions.append("Ask whether the candidate has used an API and, if so, what data they exchanged.")
+        else:
+            questions.append(f"Ask about any experience with {_names(missing)} and the candidate’s own contribution.")
+    if limited:
+        questions.append(f"Request a specific example of {_names(limited)}, including the actions taken and the outcome.")
     if experience and experience["status"] == "unknown":
         if required and not limited and not missing:
             reasons.append("Work examples support all required skills.")

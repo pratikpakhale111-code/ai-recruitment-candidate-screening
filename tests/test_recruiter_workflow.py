@@ -61,6 +61,32 @@ class RecruiterTests(unittest.TestCase):
     def setup_account(self):
         self.assertEqual(self.post("auth/setup", json=self.credentials).status_code, 201)
 
+    def test_review_and_replace_job_criteria(self):
+        path = "jobs/1/requirements"
+        self.assertEqual(self.client.patch(path, json={}).status_code, 401)
+        self.setup_account()
+        description = ("Intern\nMust have\nBCA or a related degree\nExcel or Google Sheets\n"
+                       "Good to have\nPython or Java")
+        job = self.post("jobs", json={"title":"Intern", "description":description,
+                                     "required_skills":["Excel", "Google Sheets"]}).json()
+        self.assertEqual(job["education_requirements"][0]["degrees"], ["BCA"])
+        self.post("candidates", json={"full_name":"Example", "skills":["Google Sheets"]})
+        self.post("applications", json={"job_id":1, "candidate_id":1})
+        old = self.post("jobs/1/screen").json()
+        draft = self.post("jobs/parse-description", content=description, headers={"Content-Type":"text/plain"}).json()
+        payload = {k:draft[k] for k in ("required_skills", "preferred_skills", "min_experience_years")}
+        self.assertEqual(self.get("jobs/1").json(), job)
+        self.assertEqual(self.client.patch(path, json=payload).status_code, 200)
+        self.assertTrue(self.get("jobs/1/review").json()["requirements_changed"])
+        self.assertEqual(self.post("jobs/1/analyze").json()["required_skills"], ["Excel or Google Sheets"])
+        new = self.post("jobs/1/screen").json()["results"][0]
+        self.assertEqual(new["matches"][0]["matched_skill"], "Google Sheets")
+        self.assertEqual(new["category_scores"]["required_skills"], 50)
+        self.assertEqual(self.get(f"screening-runs/{old['id']}").json(), old)
+        self.assertFalse(self.get("jobs/1/review").json()["requirements_changed"])
+        self.client.patch("jobs/1/status", json={"status":"archived"})
+        self.assertEqual(self.client.patch(path, json=payload).status_code, 409)
+
     def preview(self, path):
         response = self.get(path + "/deletion-preview")
         self.assertEqual(response.status_code, 200, response.text)

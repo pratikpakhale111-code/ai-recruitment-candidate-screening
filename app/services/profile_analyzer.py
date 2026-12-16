@@ -4,6 +4,9 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.services.criteria import extract_requirements, is_make_tool
+from app.services.qualifications import dated_internships, education_evidence, project_evidence
+
 SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "Python": ("python", "python programming"),
     "FastAPI": ("fastapi", "fast api"),
@@ -12,7 +15,9 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "Product Management": ("product management", "product manager", "product lifecycle"),
     "Analytical Skills": ("analytical skills", "analytical skill"),
     "Stakeholder Management": ("stakeholder management", "stakeholder relationships"),
-    "Communication": ("communication", "communications"),
+    "Communication": ("communication", "communications", "communication skills"),
+    "Problem-solving": ("problem-solving", "problem solving", "problem‐solving", "problem‑solving",
+                        "problem-solving skills", "problem solving skills"),
     "Presentation Skills": ("presentation skills", "presentation"),
     "Technical Requirements": ("technical requirements", "technical requirement"),
     "B2B SaaS": ("b2b saas",),
@@ -30,7 +35,22 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
         "server-side development",
         "server side development",
     ),
-    "Design Portfolio": ("design portfolio", "portfolio"),
+    "Design Portfolio": ("design portfolio",),
+    "Portfolio": ("portfolio",),
+    "GitHub link": ("github link", "github profile link", "github repository link"),
+    "Google Sheets": ("google sheets", "google spreadsheets", "gsheets"),
+    "JSON": ("json", "javascript object notation"),
+    "n8n": ("n8n",),
+    "Make": ("make.com", "make", "integromat"),
+    "Zapier": ("zapier",),
+    "Power Automate": ("power automate", "microsoft flow"),
+    "Workato": ("workato",),
+    "Pipedream": ("pipedream",),
+    "IFTTT": ("ifttt",),
+    "Prompt writing": ("prompt writing", "prompt engineering", "prompt design", "wrote prompts",
+                       "designed prompts", "writing prompts", "crafted prompts"),
+    "AI API": ("ai api", "ai apis", "llm api", "llm apis", "openai api", "groq api",
+               "anthropic api", "gemini api", "claude api"),
     "UI/UX Design": ("ui/ux design", "ui/ux", "user interface design", "user experience design"),
     "Web Applications": (
         "web application",
@@ -97,7 +117,7 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "scikit-learn": ("scikit-learn", "sklearn"),
     "pandas": ("pandas",),
     "NumPy": ("numpy",),
-    "Excel": ("excel",),
+    "Excel": ("excel", "microsoft excel", "ms excel"),
     "Power BI": ("power bi",),
     "Tableau": ("tableau",),
     "Agile": ("agile",),
@@ -133,22 +153,12 @@ NON_TITLE_HEADINGS = {
     "about the job",
     "about the role",
     "job description",
+    "full job description",
     "job overview",
     "overview",
     "responsibilities",
     "requirements",
 }
-REQUIRED_SECTION_CUES = ("required", "must-have", "must have", "mandatory")
-PREFERRED_SECTION_CUES = ("preferred", "nice to have", "bonus", "desirable")
-OTHER_SECTION_HEADINGS = (
-    "about the role",
-    "about the job",
-    "responsibilities",
-    "key responsibilities",
-    "what you will do",
-    "what you'll do",
-    "company overview",
-)
 
 
 def _evidence_snippet(text: str, start: int, end: int, max_length: int = 280) -> str:
@@ -199,7 +209,26 @@ SKILL_CREDIT = {"demonstrated": 100, "practical": 75, "listed": 50}
 WORK_ACTION = re.compile(
     r"^(?:I\s+)?(?:built|developed|wrote|designed|implemented|automated|created|maintained|"
     r"deployed|integrated|debugged|optimized|analysed|analyzed|delivered|tested|managed|"
-    r"configured|migrated|reconciled|published|led|used)\b", re.I
+    r"configured|migrated|reconciled|published|led|used|communicated|trained|classified|preprocessed|"
+    r"cleaned|crafted|diagnosed|identified|isolated|investigated|resolved|traced|called|consumed)\b", re.I
+)
+
+# Keep this narrow. Systems that communicate with one another are not evidence
+# of a candidate explaining their work to people.
+COMMUNICATING_RESULTS = re.compile(
+    r"\bcommunicat(?:e|ed|ing)\s+(?:(?:the|my|our|key|technical|analytical)\s+){0,2}"
+    r"(?:findings|results|insights|recommendations|progress|updates)\b", re.I
+)
+CONCEPT_EVIDENCE = {
+    "Communication": COMMUNICATING_RESULTS,
+    "Problem-solving": re.compile(
+        r"\b(?:diagnosed|identified|isolated|investigated|resolved|traced) (?:the )?(?:root cause|"
+        r"data discrepancy|data discrepancies|production incident|query bottleneck)\b", re.I),
+    "Prompt writing": re.compile(r"\b(?:wrote|designed|created|refined|tested) (?:\w+ ){0,2}prompts?\b", re.I),
+    "API": re.compile(r"\b(?:built|called|consumed|implemented|integrated) (?:an? )?(?:REST(?:ful)?|HTTP) endpoints?\b", re.I),
+}
+NEGATED_SKILL = re.compile(
+    r"\b(?:did not|does not|do not|never|unable to|no experience (?:in|with))\s*$", re.I
 )
 
 
@@ -217,10 +246,24 @@ def extract_skill_evidence(text: str, *, prioritize_work: bool = False) -> list[
     findings: list[dict[str, Any]] = []
     for canonical, aliases in SKILL_ALIASES.items():
         evidence: list[str] = []
-        for alias in aliases:
-            pattern = re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)", re.IGNORECASE)
+        patterns = [re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)", re.I) for alias in aliases]
+        if prioritize_work and canonical in CONCEPT_EVIDENCE:
+            patterns.append(CONCEPT_EVIDENCE[canonical])
+        if canonical == "GitHub link":
+            patterns.append(re.compile(r"\bgithub\.com/[\w.-]+(?:/[\w.-]+)?", re.I))
+        for pattern in patterns:
             for match in pattern.finditer(text):
                 snippet = _evidence_snippet(text, match.start(), match.end())
+                if canonical == "Make" and match[0].casefold() == "make" and not is_make_tool(snippet):
+                    continue
+                if canonical == "GitHub link" and not re.search(r"github\.com/[\w-]", match[0], re.I):
+                    continue
+                if canonical == "Portfolio" and re.search(r"\b(?:investment|stock|financial|loan) portfolio\b", snippet, re.I):
+                    continue
+                if NEGATED_SKILL.search(
+                    text, max(0, match.start() - 32), match.start()
+                ):
+                    continue
                 if canonical == "Product Management" and PRODUCT_FEATURE_PATTERN.search(snippet):
                     continue
                 if snippet and snippet not in evidence:
@@ -230,34 +273,6 @@ def extract_skill_evidence(text: str, *, prioritize_work: bool = False) -> list[
                 evidence.sort(key=lambda quote: SKILL_CREDIT[evidence_level(quote)], reverse=True)
             findings.append({"skill": canonical, "evidence": evidence[:3]})
     return findings
-
-
-def _skill_section(text: str, skill: str) -> str | None:
-    aliases = SKILL_ALIASES.get(skill, (skill,))
-    sections: set[str] = set()
-    active_section: str | None = None
-    for line in text.splitlines():
-        heading = re.sub(r"^[\s#>*•-]+", "", line)
-        heading = re.sub(r"[*_`]+", "", heading).strip().rstrip(":").casefold()
-        if any(cue in heading for cue in PREFERRED_SECTION_CUES):
-            active_section = "preferred"
-        elif any(cue in heading for cue in REQUIRED_SECTION_CUES):
-            active_section = "required"
-        elif heading in OTHER_SECTION_HEADINGS:
-            active_section = None
-
-        if any(
-            re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", line, re.IGNORECASE)
-            for alias in aliases
-        ):
-            if active_section:
-                sections.add(active_section)
-
-    if "required" in sections:
-        return "required"
-    if "preferred" in sections:
-        return "preferred"
-    return None
 
 
 def _merge_case_insensitive(existing: Iterable[str], additions: Iterable[str]) -> list[str]:
@@ -270,18 +285,9 @@ def _merge_case_insensitive(existing: Iterable[str], additions: Iterable[str]) -
     return merged
 
 
-def analyze_job_description(description: str) -> dict[str, Any]:
-    findings = extract_skill_evidence(description)
+def analyze_job_description(description: str, model_items=()) -> dict[str, Any]:
     title, location = extract_job_metadata(description)
-    required: list[str] = []
-    preferred: list[str] = []
-    for finding in findings:
-        context = " ".join(finding["evidence"]).casefold()
-        section = _skill_section(description, finding["skill"])
-        is_preferred = section == "preferred" if section else any(cue in context for cue in PREFERRED_CUES)
-        destination = preferred if is_preferred else required
-        destination.append(finding["skill"])
-
+    criteria = extract_requirements(description, SKILL_ALIASES, model_items)
     experience_match = EXPERIENCE_PATTERN.search(description)
     if experience_match is None:
         experience_match = MINIMUM_EXPERIENCE_PATTERN.search(description)
@@ -294,9 +300,7 @@ def analyze_job_description(description: str) -> dict[str, Any]:
     return {
         "title": title,
         "location": location,
-        "required_skills": required,
-        "preferred_skills": preferred,
-        "skill_evidence": findings,
+        **criteria,
         "min_experience_years": experience_years,
         "experience_evidence": experience_evidence,
         "analyzer": "keyword_baseline",
@@ -308,7 +312,7 @@ def candidate_contribution_text(resume_text: str) -> str:
     return re.sub(
         r"(?:^|(?<=[.!?;•]))[ \t]*(?:the|another|a separate)\s+"
         r"(?:[\w-]+\s+){0,3}team\s+"
-        r"(?:operated|managed|ran|maintained|owned|deployed|used|built)\b"
+        r"(?:operated|managed|ran|maintained|owned|deployed|used|built|communicated)\b"
         r"[^.!?;•]*?(?=[.!?;•]|\n\s*\n|,\s*(?:(?:while|and|but)\s+)?I\b|\Z)",
         "\n", resume_text, flags=re.IGNORECASE | re.MULTILINE,
     )
@@ -320,7 +324,7 @@ def internship_durations(text: str) -> list[dict[str, Any]]:
     roles = [line for line in lines if re.search(r"\bintern\s*\|", line, re.I)
              and line.count("|") == 1]
     dated_roles = [line for line in lines if re.search(r"\b\d{4}\s*[-–—]\s*\w+\s+\d{4}\b", line)]
-    durations = []
+    durations = dated_internships(lines)
     for index, line in enumerate(lines):
         match = re.search(r"\b(\d{1,3})[ -]+months?\b", line, re.I)
         if not match or not int(match[1]):
@@ -342,7 +346,10 @@ def internship_durations(text: str) -> list[dict[str, Any]]:
 
 
 def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
-    findings = extract_skill_evidence(candidate_contribution_text(resume_text), prioritize_work=True)
+    contribution = candidate_contribution_text(resume_text)
+    findings = extract_skill_evidence(contribution, prioritize_work=True)
+    projects = project_evidence(contribution)
+    findings.extend(projects)
     experience_matches = list(EXPERIENCE_PATTERN.finditer(resume_text))
     experience_years = (
         max(float(match.group(1)) for match in experience_matches) if experience_matches else None
@@ -358,6 +365,8 @@ def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
         "experience_years": experience_years,
         "experience_summary": summary,
         "internships": internship_durations(resume_text),
+        "education": education_evidence(contribution),
+        "projects": projects,
         "experience_evidence": experience_evidence,
         "analyzer": "keyword_baseline",
     }

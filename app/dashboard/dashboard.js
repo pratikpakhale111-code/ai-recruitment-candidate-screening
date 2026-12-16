@@ -98,6 +98,7 @@ async function refresh() {
   job.status = data.job_status || job.status;
   jobOptions();
   run = data.run;
+  if (run) run.requirementsChanged = data.requirements_changed;
   currentRubric = data.current_rubric_version;
   const results = new Map((run?.results || []).map(r => [r.application_id, r]));
   applicants = data.applications.map(a => ({...a, result:results.get(a.id)}));
@@ -106,7 +107,7 @@ async function refresh() {
   $("meta").innerHTML = [
     job.status==="archived" && '<span class="tag hold">Archived</span>',
     job.location && `<span>${icon("pin")}${escapeText(job.location)}</span>`,
-    job.min_experience_years != null && `<span>${icon("case")}${job.min_experience_years}+ years</span>`,
+    job.min_experience_years != null && `<span>${icon("case")}${job.min_experience_years===0 ? "No experience minimum" : job.min_experience_years+"+ years"}</span>`,
     `<button class="link" id="requirements">${icon("file")}Job details</button>`
   ].filter(Boolean).join("");
   $("requirements").onclick = showJob;
@@ -137,6 +138,9 @@ function render() {
     ${run.analysis_notice ? '<span class="warn">'+escapeText(run.analysis_notice)+'</span>' : ""}` : "";
   if (run && currentRubric && run.rubric_version !== currentRubric) {
     $("analysis").innerHTML += `<span class="warn">These are saved results. Run screening to apply rubric ${escapeText(currentRubric)}.</span>`;
+  }
+  if (run?.requirementsChanged) {
+    $("analysis").innerHTML += '<span class="warn">Requirements changed. Run screening to update these saved results.</span>';
   }
   renderList();
 }
@@ -173,19 +177,36 @@ function chips(items, style="") {
 function overview(r) {
   const advice = r.recommendation;
   const actions = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection"};
-  const categories = {required_skills:"Required skills", preferred_skills:"Preferred skills", experience:"Experience"};
+  const categories = {required_skills:"Required skills", preferred_skills:"Preferred skills",
+    experience:job.min_experience_years===0 ? "Experience (no minimum)" : "Experience"};
   const breakdown = Object.entries(categories).map(([key,label]) => {
     const score = r.category_scores[key];
     return `<div class="scale"><span>${label}</span><div class="track"><i style="width:${score ?? 0}%"></i></div><b>${score == null ? "Unscored" : score+"%"}</b></div>`;
   }).join("");
   const levels = {demonstrated:"Work example", practical:"Reported use", listed:"Listed"};
-  const matches = r.matches.filter(m=>m.status==="matched").map(m=>
-    m.evidence_level ? m.criterion+" · "+levels[m.evidence_level]+" · "+m.credit+"%" : m.criterion);
+  const groups = [["required_skill","Required skills"], ["preferred_skill","Preferred skills"]];
+  const skills = groups.map(([category,label]) => {
+    const matches = r.matches.filter(m=>m.category===category && m.status==="matched");
+    const gaps = r.gaps.filter(g=>g.category===category);
+    if (!matches.length && !gaps.length) return "";
+    const matched = matches.map(m=>{
+      const name = m.matched_skill && m.criterion!==m.matched_skill ?
+        m.matched_skill+" (for "+m.criterion+")" : m.criterion;
+      return m.evidence_level ? name+" · "+levels[m.evidence_level]+" · "+m.credit+"%" : name;
+    });
+    const missing = gaps.map(g=>g.criterion+(g.status==="unknown" ? " · unknown" : " · no evidence"));
+    return `<h3>${label} <small>· ${matches.length} of ${matches.length+gaps.length} matched</small></h3>
+      <div class="chips">${matched.map(text=>`<span class="chip">${escapeText(text)}</span>`).join("")}
+      ${missing.map(text=>`<span class="chip hold">${escapeText(text)}</span>`).join("")}</div>`;
+  }).join("");
   const internships = r.evidence.filter(e=>e.category==="internship").map(e=>
-    e.months+"-month internship"+(e.needs_review ? " · confirm duration" : ""));
-  const gaps = [...r.gaps,...r.matches.filter(m=>m.status==="below")].map(g =>
-    g.category==="experience" ? (g.status==="unknown" ? "Verify "+g.required_years+"-year minimum" : g.candidate_years+" of "+g.required_years+" years") :
-    g.criterion+(g.status==="unknown" ? " · unknown" : " · no evidence"));
+    (e.date_range ? e.date_range+" · "+e.months+" calendar months" : e.months+"-month internship")+
+    (e.needs_review ? " · confirm duration" : ""));
+  const education = r.evidence.filter(e=>e.category==="education").map(e=>
+    (e.degrees.join(", ") || "No exact degree match")+" · review eligibility");
+  const gaps = [...r.gaps,...r.matches.filter(m=>m.status==="below")]
+    .filter(g=>g.category==="experience" && g.required_years>0)
+    .map(g=>g.status==="unknown" ? "Verify "+g.required_years+"-year minimum" : g.candidate_years+" of "+g.required_years+" years");
   return `<div class="row questionRow"><h3>Screening summary</h3><button id="questions" class="link">Interview questions</button></div><p>${escapeText(r.explanation)}</p>
     ${advice ? `<section class="guidance">
       <small>Recommendation</small>
@@ -194,9 +215,10 @@ function overview(r) {
       <p><strong>Suggested follow-up</strong> · ${escapeText(advice.follow_up)}</p>
     </section>` : '<section class="guidance"><h3>Recommendation unavailable</h3><p>Refresh the dashboard to load the latest review.</p></section>'}
     <h3>Score breakdown ${run.rubric_version ? "<small> · Rubric "+escapeText(run.rubric_version)+"</small>" : ""}</h3>${breakdown}
-    ${matches.length ? "<h3>Matched skills</h3>"+chips(matches) : ""}
+    ${skills}
+    ${education.length ? "<h3>Education · review only</h3>"+chips(education,"hold") : ""}
     ${internships.length ? "<h3>Internship evidence</h3>"+chips(internships,"hold") : ""}
-    ${gaps.length ? "<h3>Gaps and unknowns</h3>"+chips(gaps,"hold") : ""}`;
+    ${gaps.length ? "<h3>Experience to verify</h3>"+chips(gaps,"hold") : ""}`;
 }
 function evidence(r) {
   return r.evidence.map(item => {
@@ -204,9 +226,11 @@ function evidence(r) {
     const quotes = [...new Set(passages.map(text=>text.trim()).filter(Boolean))];
     const heading = item.category==="internship" ? "Internship · "+item.months+" months" :
       item.criterion==="experience_years" ? "Experience" : escapeText(item.criterion);
+    const context = item.requirement ? `<p>${escapeText(item.requirement)}</p>` :
+      item.matched_skill && item.matched_skill!==item.criterion ? `<p>Matched through ${escapeText(item.matched_skill)}</p>` : "";
     const source = item.source==="resume" ? "Resume" : "Candidate profile";
-    if (!quotes.length) return `<h3>${heading}</h3><p>No supporting text available.</p>`;
-    return `<h3>${heading} <small>· ${source}</small></h3>`+
+    if (!quotes.length) return `<h3>${heading}</h3>${context}<p>No supporting text available.</p>`;
+    return `<h3>${heading} <small>· ${source}</small></h3>${context}`+
       quotes.map(text=>`<blockquote>${escapeText(text)}</blockquote>`).join("");
   }).join("") || "No evidence available.";
 }
@@ -298,32 +322,88 @@ function openForm(title, fields, action, save) {
 modal.oncancel = event => { if ($("submit").disabled) event.preventDefault() };
 $("close").onclick = $("cancel").onclick = () => modal.close();
 
+function degreeRequirements(source) {
+  if (!source.education_requirements?.length) return "";
+  return "<h3>Education · review only</h3>"+source.education_requirements.map(item=>
+    `<p><strong>${escapeText(item.category)}</strong> · ${escapeText(item.quote)}</p>`).join("");
+}
+function requirementFields(draft) {
+  return `
+    <label>Minimum years of experience<input name="years" type="number" step="any" min="0" max="80" value="${draft.min_experience_years ?? ""}"></label>
+    <p class="description">Enter one criterion per line. Join alternatives with “or” to count them once, for example Excel or Google Sheets.</p>
+    <label>Required skills<textarea name="required" rows="6">${escapeText(draft.required_skills.join("\n"))}</textarea></label>
+    <label>Preferred skills<textarea name="preferred" rows="6">${escapeText(draft.preferred_skills.join("\n"))}</textarea></label>
+    ${degreeRequirements(draft)}
+    <details class="description"><summary>Check source wording</summary>
+      ${draft.skill_evidence.map(item=>`<h3>${escapeText(item.skill)}</h3>${item.evidence.map(line=>
+        `<blockquote>${escapeText(line)}</blockquote>`).join("")}`).join("") || "No supporting text found."}
+    </details>`;
+}
+function reviewedCriteria(form) {
+  const skills = key => form.get(key).split(/[,\n]/).map(s=>s.trim()).filter(Boolean);
+  return {required_skills:skills("required"),preferred_skills:skills("preferred"),
+    min_experience_years:form.get("years")==="" ? null : Number(form.get("years"))};
+}
+const parseDescription = description => api("/jobs/parse-description",{
+  method:"POST", headers:{"Content-Type":"text/plain"}, body:description
+});
 function showJob() {
   openForm(job.title, `
     <h3>Required skills</h3>${chips(job.required_skills) || ""}
     <h3>Preferred skills</h3>${chips(job.preferred_skills)}
+    ${degreeRequirements(job)}
+    ${job.status!=="archived" ? '<div class="management"><button type="button" id="reparse">Re-extract requirements</button></div>' : ""}
     <h3>Description</h3><p class="description">${escapeText(job.description)}</p>`);
+  if (!$("reparse")) return;
+  $("reparse").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = "Extracting…";
+    try {
+      const draft = await parseDescription(job.description);
+      if (!modal.open || !button.isConnected) return;
+      openForm("Review requirements", `
+        <p>${escapeText(job.title)} · #${job.id}</p>
+        <p class="warn">Saving replaces the current criteria for future runs. Existing applications and past results stay intact.</p>
+        <p class="sub">${draft.analyzer==="llm" ? "AI-assisted extraction" : "Keyword baseline"}</p>
+        <details><summary>View current requirements</summary>
+          <h3>Required</h3>${chips(job.required_skills)}
+          <h3>Preferred</h3>${chips(job.preferred_skills)}
+        </details>
+        ${requirementFields(draft)}`, "Save requirements", async form=>{
+        const updated = await api("/jobs/"+job.id+"/requirements", {
+          method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(reviewedCriteria(form))
+        });
+        Object.assign(job,updated);
+        modal.close();
+        $("feedback").textContent = "Requirements saved. Run screening to apply them.";
+        refresh().catch(report);
+      });
+    } catch (error) {
+      if (button.isConnected) {
+        $("error").textContent = error.message;
+        button.disabled = false;
+        button.textContent = "Re-extract requirements";
+      }
+    }
+  };
 }
 $("newJob").onclick = () => {
   openForm("New job", '<label>Job description<textarea name="description" required minlength="20" maxlength="30000" rows="9" placeholder="Paste the full job posting"></textarea></label>',
     "Extract requirements", async data => {
       const description = data.get("description").trim();
-      const draft = await api("/jobs/parse-description",{method:"POST",headers:{"Content-Type":"text/plain"},body:description});
+      const draft = await parseDescription(description);
       openForm("Review job", `
         ${draft.analyzer==="keyword_baseline" ? '<span class="warn">Draft extracted using the keyword baseline.</span>' : ""}
         <label>Job title<input name="title" maxlength="200" required value="${escapeText(draft.title)}"></label>
         <label>Location<input name="location" maxlength="200" value="${escapeText(draft.location)}"></label>
-        <label>Minimum years of experience<input name="years" type="number" step="any" min="0" max="80" value="${draft.min_experience_years ?? ""}"></label>
-        <label>Required skills (comma-separated)<input name="required" value="${escapeText(draft.required_skills.join(", "))}"></label>
-        <label>Preferred skills (comma-separated)<input name="preferred" value="${escapeText(draft.preferred_skills.join(", "))}"></label>
+        ${requirementFields(draft)}
         <label>Description<textarea required name="description" maxlength="30000">${escapeText(description)}</textarea></label>`,
         "Save job", async form => {
-          const skills = key => form.get(key).split(",").map(s=>s.trim()).filter(Boolean);
           const saved = await post("/jobs",{
             title:form.get("title").trim(), description:form.get("description").trim(),
             location:form.get("location").trim() || null,
-            min_experience_years:form.get("years")==="" ? null : Number(form.get("years")),
-            required_skills:skills("required"), preferred_skills:skills("preferred")
+            ...reviewedCriteria(form)
           });
           jobs.unshift(saved);
           modal.close();

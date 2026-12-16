@@ -7,6 +7,13 @@ from uuid import uuid4
 
 import chromadb
 
+from app.services.resume_text import LIST_MARKERS, PDF_MARKERS, list_text
+
+
+PASSAGE = re.compile(
+    rf"\S[\s\S]*?(?=(?<=[.!?])\s|\n[ \t]*[A-Z{re.escape(LIST_MARKERS)}]|\n\s*\n|\Z)"
+)
+
 
 def _vector(text):
     # Local hashed term frequencies keep indexing independent of hosted embedding models.
@@ -25,8 +32,11 @@ def add_resume_citations(candidate_id, text, evidence):
 
     # Keep PDF-wrapped sentences together. Offsets refer to the original extracted text.
     passages = []
-    for match in re.finditer(r"\S[\s\S]*?(?=(?<=[.!?])\s|\n[ \t]*[A-Z•*]|\n\s*\n|\Z)", text):
-        for start in range(match.start(), match.end(), 1000):
+    for match in PASSAGE.finditer(text):
+        first = match.start()
+        if text[first] in PDF_MARKERS:
+            first = match.end() - len(list_text(match[0]))
+        for start in range(first, match.end(), 1000):
             end = min(start + 1000, match.end())
             passages.append((start, end, text[start:end]))
     if not passages:
@@ -47,8 +57,8 @@ def add_resume_citations(candidate_id, text, evidence):
             if item.get("source") != "resume" or not item.get("snippets"):
                 continue
             patterns = [
-                re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, quote.strip(" •*").split())) + r"(?!\w)", re.I)
-                for quote in item["snippets"] if quote.strip(" •*")
+                re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, cleaned.split())) + r"(?!\w)", re.I)
+                for quote in item["snippets"] if (cleaned := list_text(quote).strip())
             ]
             eligible = [i for i, (_, _, passage) in enumerate(passages)
                         if any(pattern.search(passage) for pattern in patterns)]

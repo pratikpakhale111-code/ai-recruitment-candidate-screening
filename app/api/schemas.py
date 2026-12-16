@@ -12,6 +12,12 @@ class JobCreate(BaseModel):
     preferred_skills: list[str] = Field(default_factory=list, max_length=100)
 
 
+class EducationRequirement(BaseModel):
+    category: str
+    quote: str
+    degrees: list[str]
+
+
 class JobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -25,6 +31,7 @@ class JobRead(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    education_requirements: list[EducationRequirement]
 
 
 class CandidateCreate(BaseModel):
@@ -79,6 +86,7 @@ class JobDescriptionDraftRead(BaseModel):
     experience_evidence: list[str]
     analyzer: str
     review_required: bool = True
+    education_requirements: list[EducationRequirement]
 
 
 class JobAnalysisRead(BaseModel):
@@ -89,9 +97,16 @@ class JobAnalysisRead(BaseModel):
     min_experience_years: float | None
     experience_evidence: list[str]
     analyzer: str
+    education_requirements: list[EducationRequirement]
+
+
+class EducationRead(BaseModel):
+    degree: str
+    evidence: list[str]
 
 
 class InternshipRead(BaseModel):
+    date_range: str | None = None
     months: int
     evidence: list[str]
     needs_review: bool
@@ -104,6 +119,8 @@ class CandidateAnalysisRead(BaseModel):
     experience_years: float | None
     experience_summary: str | None
     internships: list[InternshipRead] = Field(default_factory=list)
+    education: list[EducationRead] = Field(default_factory=list)
+    projects: list[SkillEvidenceRead] = Field(default_factory=list)
     experience_evidence: list[str]
     analyzer: str
     llm_status: str

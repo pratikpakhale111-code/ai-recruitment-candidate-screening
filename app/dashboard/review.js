@@ -17,12 +17,14 @@ async function showQuestions(a) {
 const suggestionNames = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection"};
 const scoreText = value => value == null ? "Unscored" : value+"%";
 function gapText(r) {
-  return r.gaps.map(g=>g.category==="experience" ?
+  return r.gaps.filter(g=>g.category!=="experience" || g.required_years>0).map(g=>g.category==="experience" ?
     (g.status==="unknown" ? "Experience unverified" : g.candidate_years+" of "+g.required_years+" years") :
     g.criterion+" ("+g.status+")").join(", ") || "None recorded";
 }
 function criteriaText(r) {
-  return r.matches.filter(m=>m.status==="matched").map(m=>m.criterion+(m.evidence_level ? " ("+m.evidence_level+")" : "")).join(", ") || "None recorded";
+  return r.matches.filter(m=>m.status==="matched").map(m=>m.criterion+
+    (m.matched_skill && m.matched_skill!==m.criterion ? " via "+m.matched_skill : "")+
+    (m.evidence_level ? " ("+m.evidence_level+")" : "")).join(", ") || "None recorded";
 }
 const reviewFields = [
   ["Rank", a=>a.result.rank ?? "Unranked"],
@@ -31,6 +33,10 @@ const reviewFields = [
   ["Preferred skills", a=>scoreText(a.result.category_scores.preferred_skills)],
   ["Experience", a=>scoreText(a.result.category_scores.experience)],
   ["Skill evidence", a=>criteriaText(a.result)],
+  ["Education review", a=>a.result.evidence.filter(e=>e.category==="education")
+    .map(e=>e.requirement+" · "+(e.degrees.join(", ") || "Verify qualification")).join(" / ") || "None requested"],
+  ["Internships", a=>a.result.evidence.filter(e=>e.category==="internship")
+    .map(e=>(e.date_range || e.months+" months")+(e.needs_review ? " (verify)" : "")).join(", ") || "None recorded"],
   ["Gaps", a=>gapText(a.result)],
   ["Summary", a=>a.result.explanation],
   ["Recommendation", a=>suggestionNames[a.result.recommendation.action]],

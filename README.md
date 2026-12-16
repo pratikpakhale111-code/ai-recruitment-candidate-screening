@@ -97,6 +97,7 @@ The API is available under `/api/v1`; the interactive Swagger page at `/docs` li
 | `POST` | `/api/v1/screening-runs/{run_id}/applications/{application_id}/questions` | Draft interview questions for a screened application |
 | `POST` | `/api/v1/jobs` | Create a job |
 | `POST` | `/api/v1/jobs/parse-description` | Paste a full job post as plain text and receive an evidence-backed draft for review |
+| `PATCH` | `/api/v1/jobs/{job_id}/requirements` | Save reviewed required and preferred lists and minimum years for future screening runs |
 | `GET` | `/api/v1/jobs` | List jobs |
 | `GET` | `/api/v1/jobs/{job_id}` | Get a job |
 | `POST` | `/api/v1/candidates` | Create a candidate profile |
@@ -121,11 +122,17 @@ Select a candidate and open **Resume** to read the full extracted text before or
 
 Use synthetic resumes for public demos. Keep login credentials, reports, database files and candidate documents private.
 
-The current profile analyzer uses a small exact-keyword skill catalog and evidence snippets. It does not yet understand synonyms beyond listed aliases or judge skill proficiency; review its extracted matches before using them in a screening decision.
+To update an existing job, choose **Job details → Re-extract requirements**. Check the proposed grouping and source wording before choosing **Save requirements**. Run screening again to apply the new criteria. This preserves applications, recruiter decisions and the earlier screening snapshot. Archived jobs must be restored before editing.
 
-Rubric 1.3 weights required skills at 60%, preferred skills at 20%, and experience at 20%. Within each skill category, a work example earns 100% credit, a reported practical use earns 75%, a listed skill earns 50%, and missing evidence earns 0%. These are project defaults based on wording in the evidence. Recruiters can inspect the passages behind each match.
+Each line in the review form represents one criterion. Use `Excel or Google Sheets` for alternatives. Supply that same string as one array element through the API. The best supported option earns credit once, even when the resume lists both. API and JSON are separate criteria. The extractor uses explicit section headings, source-checked model suggestions and a local vocabulary. It can miss unusual headings and ambiguous lists, so verify the draft.
 
-Unknown total experience is flagged for review and excluded from the weighted average. Explicit internship durations appear separately. A duration associated with an internship across separated PDF lines requires confirmation. Saved runs retain their original scores and rubric versions.
+Related concepts are directional. For example, REST API work can support general API experience. General API experience alone does not establish AI API work. A project title with supporting work can provide evidence for an AI or automation project. A GitHub skill alone does not establish that the applicant provided a link. Review source excerpts in **Evidence**.
+
+Rubric 1.5 weights required skills at 60%, preferred skills at 20%, and experience at 20%. Within each skill category, a work example earns 100% credit, a reported practical use earns 75%, a listed skill earns 50%, and missing evidence earns 0%. These are project defaults based on wording in the evidence. Recruiters can inspect the passages behind each match. A category percentage is the average credit across its criteria. A listed skill counts as a match but earns half credit.
+
+Education and internship dates are shown for review only. A degree mention does not establish completion, recency or equivalence. An internship date range counts calendar months inclusively, so January through June spans six calendar months. Verify the dates and duration with the candidate. The system does not convert those months to total work experience.
+
+A zero-year minimum leaves experience unscored for everyone. Only a positive minimum triggers a request to verify unknown experience. Unscored categories are excluded from the weighted average. Explicit internship durations appear separately. A duration associated with an internship across separated PDF lines requires confirmation. Saved runs retain their original scores and rubric versions. Run screening again to apply updated evidence matching.
 
 ## LLM and agent workflow
 
