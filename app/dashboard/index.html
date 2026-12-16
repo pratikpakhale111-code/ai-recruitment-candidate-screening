@@ -4,14 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shortlist · Recruiter dashboard</title>
-<link rel="stylesheet" href="style.css?v=5">
-<script src="dashboard.js?v=6" defer></script>
+<link rel="stylesheet" href="style.css?v=6">
+<script src="dashboard.js?v=7" defer></script>
+<script src="manage.js" defer></script>
 <script src="review.js" defer></script>
 </head>
 <body>
 <header hidden><div class="wrap bar">
   <strong class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Shortlist</strong>
   <div class="picker"><span data-icon="case"></span><select id="jobs" aria-label="Select job"></select></div>
+  <button id="directory"><span data-icon="users"></span>All candidates</button>
   <button id="newJob"><span data-icon="plus"></span>New job</button>
   <button id="logout">Sign out</button>
 </div></header>
@@ -26,12 +28,15 @@
     <button class="primary">Sign in</button>
   </form>
   <div id="message" role="status">Loading jobs…</div>
+  <div id="feedback" role="status"></div>
   <section id="workspace" hidden>
     <div class="heading">
       <div><h1 id="title"></h1><div class="meta" id="meta"></div></div>
       <div class="actions">
+        <button id="manageJob">Manage job</button>
         <button id="add"><span data-icon="plus"></span>Add candidates</button>
         <button id="screen" class="primary"><span data-icon="play"></span>Run screening</button>
+        <button id="restore" class="primary" hidden>Restore job</button>
       </div>
     </div>
     <div id="metrics"></div>

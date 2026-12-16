@@ -16,6 +16,9 @@ from app.api.auth import LoginSession
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from app.models import Job, ScreeningResult
+from app.models.entities import ResumeFingerprint, ResumePDF, ResumeUploadRequest
+from app.prepare_demo import prepare
 from app.services import llm_cache
 from app.services.interview import QuestionDraft, interview_guide
 from app.settings import settings
@@ -48,6 +51,7 @@ class RecruiterTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         self.enterContext(patch.object(settings, "environment", "development"))
         self.enterContext(patch.object(settings, "llm_provider", "offline_test"))
+        self.enterContext(patch.object(settings, "redis_url", ""))
         self.client = TestClient(app, base_url="http://localhost/api/v1/", client=("127.0.0.1", 1234))
         self.addCleanup(self.client.close)
         self.credentials = {"username": "reviewer", "password": "test-only-secret"}
@@ -56,6 +60,136 @@ class RecruiterTests(unittest.TestCase):
 
     def setup_account(self):
         self.assertEqual(self.post("auth/setup", json=self.credentials).status_code, 201)
+
+    def preview(self, path):
+        response = self.get(path + "/deletion-preview")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def remove(self, path, preview=None):
+        token = (preview or self.preview(path))["confirmation"]
+        return self.client.delete(path, headers={"X-Deletion-Confirmation": token})
+
+    def shared_candidate(self):
+        self.setup_account()
+        for title in ("Role A", "Role B"):
+            self.post("jobs", json={"title": title, "description": "Python", "required_skills": ["Python"]})
+        with patch("app.api.resumes.extract_resume_text", return_value=("file.pdf", "Built a Python service.")):
+            response = self.post("jobs/1/applications/upload",
+                                 data={"full_name": "Example", "upload_id": str(uuid4())},
+                                 files={"resume": ("file.pdf", b"%PDF-test", "application/pdf")})
+            self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.post("applications", json={"job_id": 2, "candidate_id": 1}).status_code, 201)
+        for i in (1, 2):
+            self.post(f"applications/{i}/decisions", json={"decision": "hold"})
+            self.assertEqual(self.post(f"jobs/{i}/screen").status_code, 201)
+
+    def test_remove_one_application_and_reapply(self):
+        self.shared_candidate()
+        preview = self.preview("applications/1")
+        self.assertEqual((preview["applications"], preview["screening_results"], preview["decisions"]), (1, 1, 1))
+        self.assertEqual(self.remove("applications/1", preview).status_code, 200)
+        self.assertEqual(self.get("jobs/1/review").json()["applications"], [])
+        self.assertEqual(self.get("screening-runs/1").json()["results"], [])
+        self.assertEqual(self.get("applications/1/decisions").status_code, 404)
+        self.assertEqual(self.get("applications/2/resume/pdf").content, b"%PDF-test")
+        self.assertEqual(len(self.get("applications/2/decisions").json()), 1)
+        self.assertEqual(self.get("screening-runs/2").json()["results"][0]["rank"], 1)
+        with self.sessions() as db:
+            self.assertEqual(db.query(ResumeUploadRequest).count(), 0)
+            self.assertEqual(db.query(ResumeFingerprint).count(), 1)
+        self.assertEqual(self.post("applications", json={"job_id": 1, "candidate_id": 1}).status_code, 201)
+
+    def test_delete_profile_across_jobs_and_clear_only_its_cache(self):
+        self.shared_candidate()
+        self.client.patch("jobs/2/status", json={"status": "archived"})
+        preview = self.preview("candidates/1")
+        self.assertEqual((preview["applications"], preview["decisions"], preview["pdfs"]), (2, 2, 1))
+        store = fakeredis.FakeRedis()
+        self.enterContext(patch.object(settings, "redis_url", "redis://localhost"))
+        self.enterContext(patch.object(llm_cache, "client", return_value=store))
+        self.enterContext(patch.object(llm_cache, "_retry_at", 0))
+        for scope in ("job:1", "candidate:1", "explanation:1", "questions:1", "questions:2", "candidate:2"):
+            store.set(llm_cache._key(scope), "test")
+        self.assertTrue(self.remove("candidates/1", preview).json()["cache_cleared"])
+        self.assertEqual(store.dbsize(), 2)
+        self.assertTrue(store.exists(llm_cache._key("candidate:2")))
+        self.assertTrue(store.exists(llm_cache._key("job:1")))
+        self.assertEqual(self.get("candidates/1").status_code, 404)
+        self.assertEqual(self.get("applications").json(), [])
+        for i in (1, 2):
+            self.assertEqual(self.get(f"screening-runs/{i}").json()["results"], [])
+        with self.sessions() as db:
+            for model in (ResumePDF, ResumeFingerprint, ResumeUploadRequest):
+                self.assertEqual(db.query(model).count(), 0)
+
+    def test_delete_jobs_preserves_profiles_and_empty_workspace(self):
+        self.shared_candidate()
+        preview = self.preview("jobs/1")
+        self.assertEqual(preview["screening_runs"], 1)
+        with patch("app.api.removal.invalidate", return_value=False):
+            self.assertEqual(self.remove("jobs/1", preview).json(), {"deleted": True, "cache_cleared": False})
+        self.assertEqual(self.get("jobs/1").status_code, 404)
+        self.assertEqual(self.get("screening-runs/1").status_code, 404)
+        self.assertEqual(self.get("applications/2/resume/pdf").status_code, 200)
+        self.assertEqual(self.remove("jobs/2").status_code, 200)
+        with self.sessions() as db:
+            prepare(db)
+            self.assertEqual(db.query(Job).count(), 0)
+            self.assertEqual(db.query(ResumePDF).count(), 1)
+        self.assertEqual(len(self.get("candidates").json()), 1)
+        self.assertEqual(self.remove("candidates/1").status_code, 200)
+
+    def test_confirmations_and_auth(self):
+        for path in ("jobs/1", "applications/1", "candidates/1"):
+            self.assertEqual(self.client.delete(path).status_code, 401)
+            self.assertEqual(self.get(path+"/deletion-preview").status_code, 401)
+        self.assertEqual(self.client.patch("jobs/1/status", json={"status":"archived"}).status_code, 401)
+        self.shared_candidate()
+        self.assertEqual(self.client.delete("jobs/1").status_code, 422)
+        self.assertEqual(self.client.delete("jobs/1", headers={"Origin":"https://example.org"}).status_code, 403)
+        stale = self.preview("jobs/1")
+        self.post("applications/1/decisions", json={"decision":"advance"})
+        self.assertEqual(self.remove("jobs/1", stale).status_code, 409)
+        self.assertEqual(self.remove("jobs/2", stale).status_code, 409)
+        self.assertEqual(len(self.get("applications/1/decisions").json()), 2)
+        self.assertEqual(self.get("jobs/999/deletion-preview").status_code, 404)
+
+    def test_archive_and_restore(self):
+        self.shared_candidate()
+        path = "jobs/1/status"
+        self.assertEqual(self.client.patch(path, json={"status":"invalid"}).status_code, 422)
+        self.assertEqual(self.client.patch(path, json={"status":"archived"}).json()["status"], "archived")
+        review = self.get("jobs/1/review").json()
+        self.assertEqual(review["job_status"], "archived")
+        self.assertEqual(len(review["run"]["results"]), 1)
+        for endpoint in ("jobs/1/screen", "jobs/1/analyze"):
+            self.assertEqual(self.post(endpoint).status_code, 409)
+        self.assertEqual(self.post("jobs/1/applications/upload", data={"full_name":"New"},
+                                   files={"resume": ("file.pdf", b"%PDF-test")}).status_code, 409)
+        self.assertEqual(self.post("applications", json={"job_id":1,"candidate_id":999}).status_code, 409)
+        self.assertEqual(self.post("applications/1/decisions", json={"decision":"reject"}).status_code, 409)
+        self.assertEqual(self.client.patch(path, json={"status":"open"}).json()["status"], "open")
+        self.assertEqual(self.post("applications/1/decisions", json={"decision":"advance"}).status_code, 201)
+        self.assertEqual(self.post("jobs/1/screen").status_code, 201)
+
+    def test_reranks_every_affected_run_without_rescoring(self):
+        self.shared_candidate()
+        for i in range(2, 6):
+            self.post("candidates", json={"full_name": f"Person {i}"})
+            self.post("applications", json={"job_id": 1, "candidate_id": i})
+        runs = [self.post("jobs/1/screen").json()["id"] for _ in range(2)]
+        with self.sessions() as db:
+            for run_id in runs:
+                rows = db.query(ScreeningResult).filter_by(screening_run_id=run_id).order_by(ScreeningResult.application_id)
+                for result, score in zip(rows, [95, 80, 80, 45, None], strict=True):
+                    result.suitability_score = score
+            db.commit()
+        self.assertEqual(self.remove("candidates/1").status_code, 200)
+        for run_id in runs:
+            results = self.get(f"screening-runs/{run_id}").json()["results"]
+            self.assertEqual([(r["rank"],r["suitability_score"]) for r in results],
+                             [(1,80), (1,80), (3,45), (None,None)])
 
     def test_auth(self):
         for path in ["jobs", "candidates", "applications/1/resume", "applications/1/resume/pdf",
@@ -135,6 +269,21 @@ class RecruiterTests(unittest.TestCase):
         with patch.object(store, "get", side_effect=ConnectionError()):
             self.assertEqual(call("changed").selections,[1])
         self.assertEqual(invoke.call_count,4)
+
+    def test_record_cache_requires_the_same_prompt(self):
+        store = fakeredis.FakeRedis()
+        self.enterContext(patch.object(llm_cache, "client", return_value=store))
+        self.enterContext(patch.object(llm_cache, "_retry_at", 0))
+        self.enterContext(patch.object(settings, "redis_url", "redis://localhost"))
+        model = MagicMock()
+        invoke = model.with_structured_output.return_value.invoke
+        invoke.return_value = ScreeningExplanationOutput(selections=[1])
+        for prompt in ("a", "a", "b"):
+            llm_cache.structured_call(model, ScreeningExplanationOutput, prompt, scope="explanation:1")
+        self.assertEqual(invoke.call_count, 2)
+        self.assertEqual(store.dbsize(), 1)
+        self.assertTrue(llm_cache.invalidate(["explanation:1"]))
+        self.assertEqual(store.dbsize(), 0)
 
     @patch("app.services.interview._get_chat_model", return_value=(MagicMock(), "ready"))
     @patch("app.services.interview.structured_call")

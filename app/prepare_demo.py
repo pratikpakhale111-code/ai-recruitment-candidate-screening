@@ -12,7 +12,8 @@ from app.models import Application, Candidate, Job
 
 
 def prepare(db: Session) -> None:
-    if db.scalar(select(Recruiter.id).limit(1)) is None:
+    first_start = db.scalar(select(Recruiter.id).limit(1)) is None
+    if first_start:
         try:
             credentials = Credentials(username=os.getenv("RECRUITER_USERNAME", ""),
                                       password=os.getenv("RECRUITER_PASSWORD", ""))
@@ -21,7 +22,7 @@ def prepare(db: Session) -> None:
         db.add(Recruiter(username=credentials.username.lower(), password_hash=hash_password(
             credentials.password.get_secret_value(), secrets.token_hex(16))))
 
-    if db.scalar(select(Job.id).limit(1)) is None:
+    if first_start and db.scalar(select(Job.id).limit(1)) is None:
         job = Job(title="Backend Developer (demo)", required_skills=["Python", "SQL"],
                   preferred_skills=["Docker"], min_experience_years=2,
                   description="Build and test backend services using Python and SQL. Docker is preferred. Minimum two years of experience.")

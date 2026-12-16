@@ -23,7 +23,7 @@ from app.services.profile_analyzer import (
 from app.services.resume_retrieval import add_resume_citations
 from app.services.llm_cache import structured_call
 from app.services.screening_summary import screening_summary
-from app.services.scoring import BASE_WEIGHTS, score_candidate, unique_criteria
+from app.services.scoring import BASE_WEIGHTS, competition_ranks, score_candidate, unique_criteria
 from app.settings import settings
 
 MAX_LLM_SOURCE_CHARACTERS = 30_000
@@ -158,7 +158,9 @@ def _job_requirements_agent(state: ScreeningAgentState) -> dict[str, Any]:
         f"JOB DESCRIPTION:\n{description[:MAX_LLM_SOURCE_CHARACTERS]}"
     )
     try:
-        extracted = structured_call(model, JobRequirementsOutput, prompt)
+        job_id = state["job"].get("id")
+        extracted = structured_call(model, JobRequirementsOutput, prompt,
+                                    scope=f"job:{job_id}" if job_id else None)
         required_findings = _grounded_requirement_findings(extracted.required_skills, description)
         preferred_findings = _grounded_requirement_findings(extracted.preferred_skills, description)
         year_match = EXPERIENCE_PATTERN.search(extracted.experience_quote or "")
@@ -314,7 +316,8 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
             f"RESUME TEXT:\n{resume_text[:MAX_LLM_SOURCE_CHARACTERS]}"
         )
         try:
-            extracted = structured_call(model, CandidateProfileOutput, prompt)
+            extracted = structured_call(model, CandidateProfileOutput, prompt,
+                                        scope=f"candidate:{candidate['candidate_id']}")
             llm_findings = []
             contribution_text = candidate_contribution_text(resume_text)
             aliases = {alias.casefold(): name for name, values in SKILL_ALIASES.items() for alias in values}
@@ -430,13 +433,7 @@ def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
             }
         )
 
-    scored_values = sorted(
-        (item["suitability_score"] for item in scores if item["suitability_score"] is not None),
-        reverse=True,
-    )
-    rank_by_score = {}
-    for position, value in enumerate(scored_values, start=1):
-        rank_by_score.setdefault(value, position)
+    rank_by_score = competition_ranks(item["suitability_score"] for item in scores)
     for item in scores:
         item["rank"] = rank_by_score.get(item["suitability_score"])
 
@@ -479,7 +476,8 @@ def _explanation_agent(state: ScreeningAgentState) -> dict[str, Any]:
                 f"Evidence (ID, skill and passage): {list(enumerate(options))}"
             )
             try:
-                response = structured_call(model, ScreeningExplanationOutput, prompt)
+                response = structured_call(model, ScreeningExplanationOutput, prompt,
+                                           scope=f"explanation:{score['application_id']}")
                 for index in response.selections:
                     if 0 <= index < len(options):
                         skill, quote = options[index]

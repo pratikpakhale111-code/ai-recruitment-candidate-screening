@@ -13,6 +13,7 @@ from app.models import Application, Job, ScreeningResult, ScreeningRun
 from app.services.scoring import BASE_WEIGHTS, RUBRIC_VERSION
 from app.services.interview import interview_guide
 from app.services.llm_cache import cache_available
+from app.services.job_state import writable_job
 from app.services.screening_summary import recommendation, screening_summary
 
 router = APIRouter(tags=["screening"])
@@ -28,10 +29,10 @@ def questions(run_id: int, application_id: int, db: Session = Depends(get_db)):
     result = db.scalar(select(ScreeningResult).join(ScreeningResult.application).where(
         ScreeningResult.screening_run_id == run_id, ScreeningResult.application_id == application_id,
         Application.status == "active",
-    ))
+    ).with_for_update(of=ScreeningResult))
     if result is None:
         raise HTTPException(404, "No screening result for this application in this run.")
-    return interview_guide(result.matches, result.gaps)
+    return interview_guide(result.matches, result.gaps, application_id=application_id)
 
 
 class ReviewSuggestion(BaseModel):
@@ -119,9 +120,7 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
 
 @router.post("/jobs/{job_id}/screen", response_model=ScreeningRunRead, status_code=status.HTTP_201_CREATED)
 def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
-    job = db.get(Job, job_id)
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    job = writable_job(db, job_id)
 
     applications = db.scalars(
         select(Application)
@@ -135,6 +134,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
     run_started_at = datetime.now(timezone.utc)
     workflow_input = initial_screening_state(
         job={
+            "id": job.id,
             "title": job.title,
             "description": job.description,
             "required_skills": job.required_skills or [],
@@ -228,7 +228,8 @@ def get_screening_run(run_id: int, db: Session = Depends(get_db)) -> ScreeningRu
 @router.get("/jobs/{job_id}/review")
 def review_job(job_id: int, db: Session = Depends(get_db)):
     """Return all active applicants, including those added since the last screening."""
-    if db.get(Job, job_id) is None:
+    job = db.get(Job, job_id)
+    if job is None:
         raise HTTPException(404, "Job not found")
     run = db.scalar(
         select(ScreeningRun)
@@ -245,6 +246,7 @@ def review_job(job_id: int, db: Session = Depends(get_db)):
         for result in review.results:
             result.explanation = screening_summary(result.matches, result.gaps, result.evidence)
     return {
+        "job_status": job.status,
         "run": review,
         "current_rubric_version": RUBRIC_VERSION,
         "applications": [

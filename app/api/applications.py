@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.api.schemas import ApplicationCreate, ApplicationRead
 from app.api.auth import Recruiter, require_recruiter
 from app.db.session import get_db
-from app.models import Application, Candidate, Job, RecruiterDecision
+from app.models import Application, Candidate, RecruiterDecision
+from app.services.job_state import writable_job
 from app.services.duplicates import reserve_resume
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -47,6 +48,10 @@ def decision_history(application_id: int, db: Session = Depends(get_db)):
 @router.post("/{application_id}/decisions", response_model=DecisionRead, status_code=201)
 def record_decision(application_id: int, payload: DecisionCreate, db: Session = Depends(get_db),
                     recruiter: Recruiter = Depends(require_recruiter)):
+    job_id = db.scalar(select(Application.job_id).where(Application.id == application_id))
+    if job_id is None:
+        raise HTTPException(404, "Application not found")
+    writable_job(db, job_id)
     # Acquire the application write lock before checking the latest history entry.
     changed = db.execute(
         update(Application)
@@ -74,9 +79,8 @@ def record_decision(application_id: int, payload: DecisionCreate, db: Session = 
 
 @router.post("", response_model=ApplicationRead, status_code=status.HTTP_201_CREATED)
 def create_application(payload: ApplicationCreate, db: Session = Depends(get_db)) -> Application:
-    if db.get(Job, payload.job_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    candidate = db.get(Candidate, payload.candidate_id)
+    writable_job(db, payload.job_id)
+    candidate = db.get(Candidate, payload.candidate_id, with_for_update=True)
     if candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
 
@@ -103,7 +107,7 @@ def list_applications(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[Application]:
-    statement = select(Application).order_by(Application.created_at.desc()).offset(offset).limit(limit)
+    statement = select(Application).order_by(Application.created_at.desc(), Application.id.desc()).offset(offset).limit(limit)
     if job_id is not None:
         statement = statement.where(Application.job_id == job_id)
     return list(db.scalars(statement).all())

@@ -39,7 +39,7 @@ def get_candidate(candidate_id: int, db: Session = Depends(get_db)) -> Candidate
 
 @router.post("/{candidate_id}/analyze", response_model=CandidateAnalysisRead)
 def analyze_candidate(candidate_id: int, db: Session = Depends(get_db)) -> CandidateAnalysisRead:
-    candidate = db.get(Candidate, candidate_id)
+    candidate = db.get(Candidate, candidate_id, with_for_update=True)
     if candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
     if not candidate.resume_text:

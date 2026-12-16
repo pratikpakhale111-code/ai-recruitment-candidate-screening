@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from app.models import Candidate, Job
@@ -20,6 +21,15 @@ _SKILL_NAMES = {
     for canonical, aliases in SKILL_ALIASES.items()
     for alias in (canonical, *aliases)
 }
+
+
+def competition_ranks(scores: Iterable[float | None]) -> dict[float, int]:
+    """Ties share their first position. Unknown scores stay unranked."""
+    ranked = sorted((score for score in scores if score is not None), reverse=True)
+    ranks = {}
+    for position, score in enumerate(ranked, 1):
+        ranks.setdefault(score, position)
+    return ranks
 
 
 def _normalize_skill(value: str) -> str:

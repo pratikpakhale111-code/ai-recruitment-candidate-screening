@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -8,6 +8,7 @@ from app.agents.screening_workflow import analyze_job_posting
 from app.api.schemas import JobAnalysisRead, JobCreate, JobDescriptionDraftRead, JobRead
 from app.db.session import get_db
 from app.models import Job
+from app.services.job_state import writable_job
 from app.services.profile_analyzer import analyze_job_description, merge_skills
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -28,7 +29,7 @@ def list_jobs(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[Job]:
-    statement = select(Job).order_by(Job.created_at.desc()).offset(offset).limit(limit)
+    statement = select(Job).order_by(Job.created_at.desc(), Job.id.desc()).offset(offset).limit(limit)
     return list(db.scalars(statement).all())
 
 
@@ -59,11 +60,20 @@ def get_job(job_id: int, db: Session = Depends(get_db)) -> Job:
     return job
 
 
+@router.patch("/{job_id}/status", response_model=JobRead)
+def change_job_status(job_id: int, status: Annotated[Literal["open", "archived"], Body(embed=True)],
+                      db: Session = Depends(get_db)) -> Job:
+    job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    job.status = status
+    db.commit()
+    return job
+
+
 @router.post("/{job_id}/analyze", response_model=JobAnalysisRead)
 def analyze_job(job_id: int, db: Session = Depends(get_db)) -> JobAnalysisRead:
-    job = db.get(Job, job_id)
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    job = writable_job(db, job_id)
 
     analysis = analyze_job_description(job.description)
     job.required_skills = merge_skills(job.required_skills, analysis["required_skills"])

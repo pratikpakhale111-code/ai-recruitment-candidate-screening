@@ -53,18 +53,34 @@ function report(error) {
 }
 async function init() {
   jobs = await allPages("/jobs");
-  if (!jobs.length) {
-    $("message").textContent = "Create your first job to start reviewing candidates.";
-    $("jobs").disabled = true;
-    return;
-  }
   chooseJob(Number(new URLSearchParams(location.search).get("job")));
 }
+function jobOptions() {
+  $("jobs").innerHTML = ["Open", "Archived"].map(group => {
+    const items = jobs.filter(j => (j.status==="archived") === (group==="Archived"));
+    if (!items.length) return "";
+    return `<optgroup label="${group} jobs">${items.map(j =>
+      `<option value="${j.id}">${escapeText(j.title)} · #${j.id}</option>`).join("")}</optgroup>`;
+  }).join("");
+  if (job) $("jobs").value = job.id;
+}
 function chooseJob(id) {
-  job = jobs.find(item => item.id === id) || jobs[0];
+  $("feedback").textContent = "";
+  job = jobs.find(item => item.id === id) || jobs.find(item => item.status!=="archived") || jobs[0];
+  jobOptions();
+  if (!job) {
+    ++loadId;
+    applicants = [];
+    run = selected = null;
+    $("workspace").hidden = true;
+    $("list").replaceChildren();
+    $("detail").replaceChildren();
+    $("jobs").disabled = true;
+    $("message").textContent = "No jobs yet. Create a new job or browse all saved candidates.";
+    history.replaceState(null, "", location.pathname);
+    return;
+  }
   $("jobs").disabled = false;
-  $("jobs").innerHTML = jobs.map(j => `<option value="${j.id}">${escapeText(j.title)} · #${j.id}</option>`).join("");
-  $("jobs").value = job.id;
   history.replaceState(null, "", "?job="+job.id);
   $("query").value = $("filter").value = "";
   selected = null;
@@ -79,6 +95,8 @@ async function refresh() {
   $("message").textContent = "Loading candidates…";
   const data = await api("/jobs/"+job.id+"/review");
   if (request !== loadId) return;
+  job.status = data.job_status || job.status;
+  jobOptions();
   run = data.run;
   currentRubric = data.current_rubric_version;
   const results = new Map((run?.results || []).map(r => [r.application_id, r]));
@@ -86,6 +104,7 @@ async function refresh() {
   applicants.sort((a,b) => (a.result?.rank ?? Infinity) - (b.result?.rank ?? Infinity) || a.id - b.id);
   $("title").textContent = job.title;
   $("meta").innerHTML = [
+    job.status==="archived" && '<span class="tag hold">Archived</span>',
     job.location && `<span>${icon("pin")}${escapeText(job.location)}</span>`,
     job.min_experience_years != null && `<span>${icon("case")}${job.min_experience_years}+ years</span>`,
     `<button class="link" id="requirements">${icon("file")}Job details</button>`
@@ -97,8 +116,12 @@ async function refresh() {
 }
 function render() {
   const busy = screening.has(job.id);
-  $("screen").disabled = busy || !applicants.length;
-  $("add").disabled = busy;
+  const archived = job.status==="archived";
+  $("restore").hidden = !archived;
+  $("screen").hidden = $("add").hidden = archived;
+  $("screen").disabled = busy || archived || !applicants.length;
+  $("add").disabled = busy || archived;
+  $("manageJob").disabled = busy;
   const scored = applicants.filter(a=>a.result).length;
   $("compare").disabled = scored < 2;
   $("compare").title = scored < 2 ? "Screen at least two candidates to compare them" : "";
@@ -208,7 +231,8 @@ async function showResume(applicationId, panel) {
 
 function renderDetail(a) {
   if (!a) {
-    $("detail").innerHTML = '<p class="empty">'+(applicants.length ? "Change your search or decision filter." : "Add a candidate to begin reviewing this job.")+'</p>';
+    $("detail").innerHTML = '<p class="empty">'+(applicants.length ? "Change your search or decision filter." :
+      job.status==="archived" ? "Restore this job to add candidates." : "Add a candidate to begin reviewing this job.")+'</p>';
     return;
   }
   const r = a.result, score = r?.suitability_score;
@@ -218,22 +242,25 @@ function renderDetail(a) {
   } else if (tab==="History") {
     content = a.history.map(d => `<div class="entry">${tag(d.decision)}
       <small>${escapeText(d.recruiter_name || "Recruiter")} · ${dateText(d.created_at)}</small><p>${escapeText(d.note)}</p></div>`).join("") || "No decisions recorded yet.";
-  } else if (!r) content = "Run screening to see this candidate’s results.";
+  } else if (!r) content = job.status==="archived" ? "No saved results. Restore the job to run screening." : "Run screening to see this candidate’s results.";
   else content = tab==="Overview" ? overview(r) : evidence(r);
   $("detail").innerHTML = `
     <div class="row summary">
       <div class="identity">${avatar(a)}<div><h2>${escapeText(a.name)}</h2>
-      <div class="sub">${escapeText(a.email || "Candidate #"+a.candidate_id)}</div></div></div>
+      <div class="sub">${escapeText(a.email || "Candidate #"+a.candidate_id)}</div>
+      <button id="manageCandidate" class="link" ${screening.has(job.id) ? "disabled" : ""}>Manage candidate</button></div></div>
       <div class="ring" style="--value:${score ?? 0}%"><div>${score ?? "—"}<small>/ 100</small></div></div>
     </div>
     <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" class="${t===tab ? "active" : ""}">${t}${t==="History" ? " ("+a.history.length+")" : ""}</button>`).join("")}</div>
     <footer><b>${tag(a.decision)}</b>
+      ${job.status==="archived" ? "<small>Restore the job to record decisions.</small>" : `
       <button data-action="reject" class="rejectBtn">${icon("cross")}Reject</button>
       <button data-action="hold">${icon("clock")}Hold</button>
-      <button data-action="advance" class="primary">${icon("check")}Advance</button>
+      <button data-action="advance" class="primary">${icon("check")}Advance</button>`}
     </footer>
     <div class="content">${content}</div>`;
   if (tab==="Resume") showResume(a.id, $("resumePanel"));
+  $("manageCandidate").onclick = () => manageCandidate(a);
   if ($("questions")) $("questions").onclick = ()=>showQuestions(a);
   $("detail").querySelectorAll("[data-tab]").forEach(btn=>btn.onclick=()=>{tab=btn.dataset.tab;renderDetail(a)});
   $("detail").querySelectorAll("[data-action]").forEach(btn=>btn.onclick=()=>decision(a,btn.dataset.action));
@@ -241,6 +268,7 @@ function renderDetail(a) {
 
 const modal = $("modal");
 function openForm(title, fields, action, save) {
+  $("submit").classList.remove("destructive");
   $("dialogTitle").textContent = title;
   $("fields").innerHTML = fields;
   $("error").textContent = "";
@@ -467,12 +495,12 @@ $("screen").onclick = async () => {
   render();
   try {
     await api("/jobs/"+id+"/screen",{method:"POST"});
-    if (id===job.id) await refresh();
+    if (id===job?.id) await refresh();
   } catch(err) {
-    if (id===job.id) report(err);
+    if (id===job?.id) report(err);
   } finally {
     screening.delete(id);
-    if (id===job.id) render();
+    if (id===job?.id) render();
   }
 };
 async function watchCacheStatus() {

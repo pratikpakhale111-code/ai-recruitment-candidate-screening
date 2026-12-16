@@ -20,6 +20,23 @@ button,select,input,textarea{font:inherit;color:inherit;border:1px solid #d5deda
 button,select{cursor:pointer;font-weight:600}
 button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:var(--shadow)}
 button:hover,select:hover{background:#f0f5f2}
+button[hidden]{display:none}
+.bar{flex-wrap:wrap;padding-block:12px}
+.actions{flex-wrap:wrap}
+#feedback:not(:empty){padding:12px 16px;margin-top:16px;border-radius:9px;background:var(--mint)}
+#manageCandidate{margin-top:5px;font-size:13px}
+.management{padding:17px 0 0;margin-top:16px;border-top:1px solid var(--line)}
+.management p{margin-bottom:10px}
+.management .rejectBtn,.directoryRow .rejectBtn{border-color:#e4c3c1}
+.rejectBtn:hover{background:#fff2f1}
+button.destructive,button.destructive:hover{background:#a33030;color:white;border-color:#a33030}
+.impact{padding:14px 18px;background:#f5f7f5;border-radius:10px}
+.impact div{display:flex;justify-content:space-between;padding:3px 0}
+.impact dd{font-weight:700}
+#directoryRows{max-height:45vh;overflow:auto;margin-top:12px}
+.directoryRow{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.directoryRow small{display:block}
+.directoryRow[hidden]{display:none}
 button:disabled,select:disabled{opacity:.55;cursor:default}
 .primary,.primary:hover{background:var(--green);border-color:var(--green);color:white}
 .primary:hover{background:#045442}

@@ -8,7 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models import Application, Candidate, Job
+from app.models import Application, Candidate
+from app.services.job_state import writable_job
 from app.models.entities import ResumePDF, ResumeUploadRequest
 from app.services.duplicates import reserve_resume
 from app.services.resume_parser import MAX_RESUME_BYTES, ResumeProcessingError, extract_resume_text
@@ -85,9 +86,7 @@ async def upload_resume_for_job(
     upload_id: Annotated[UUID | None, Form()] = None,
     db: Session = Depends(get_db),
 ) -> ResumeUploadRead:
-    job = db.get(Job, job_id)
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    writable_job(db, job_id)
 
     filename = resume.filename or ""
     contents = await resume.read(MAX_RESUME_BYTES + 1)
