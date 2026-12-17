@@ -6,15 +6,17 @@ async function showQuestions(a) {
   try {
     const guide = await post("/screening-runs/"+run.id+"/applications/"+a.id+"/questions", {});
     if (!target.isConnected) return;
-    const source = guide.source==="llm" ? "AI-generated draft" : "Template questions · AI unavailable or response could not be verified";
+    const source = guide.source==="llm" ? "AI-generated draft" : guide.source==="mixed" ?
+      "AI-generated draft with individual template questions" : "Template questions · AI unavailable or response could not be verified";
     target.outerHTML = `<h3>${escapeText(a.name)}</h3><small>${source}</small>
-      <ol class="guide">${guide.questions.map(item=>`<li><strong>${escapeText(item.topic)}</strong>
+      <ol class="guide">${guide.questions.map(item=>`<li><strong>${escapeText(item.topic)}</strong>${guide.source==="mixed" ? (item.source==="llm" ? " · AI" : " · Template") : ""}
         <p>${escapeText(item.question)}</p></li>`).join("")}</ol>
       <small>Review these questions before the interview.</small>`;
   } catch (error) { target.textContent = error.message; }
 }
 
-const suggestionNames = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection"};
+const suggestionNames = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection",
+  request_evidence:"Request supporting evidence"};
 const scoreText = value => value == null ? "Unscored" : value+"%";
 function gapText(r) {
   return r.gaps.filter(g=>g.category!=="experience" || g.required_years>0).map(g=>g.category==="experience" ?
@@ -29,6 +31,9 @@ function criteriaText(r) {
 const reviewFields = [
   ["Rank", a=>a.result.rank ?? "Unranked"],
   ["Score", a=>scoreText(a.result.suitability_score)],
+  ["Provisional skills score", a=>a.result.provisional_score == null ? "—" : scoreText(a.result.provisional_score)],
+  ["Profile analysis", a=>a.result.profile_source || "Unknown"],
+  ["Summary evidence", a=>a.result.explanation_source || "Unknown"],
   ["Required skills", a=>scoreText(a.result.category_scores.required_skills)],
   ["Preferred skills", a=>scoreText(a.result.category_scores.preferred_skills)],
   ["Experience", a=>scoreText(a.result.category_scores.experience)],

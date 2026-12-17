@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -11,7 +11,7 @@ from app.db.session import get_db
 from app.api.applications import DecisionRead
 from app.models import Application, Job, ScreeningResult, ScreeningRun
 from app.services.scoring import BASE_WEIGHTS, RUBRIC_VERSION
-from app.services.interview import interview_guide
+from app.services.interview import interview_focus, interview_guide
 from app.services.llm_cache import cache_available
 from app.services.job_state import writable_job
 from app.services.screening_summary import recommendation, screening_summary
@@ -32,11 +32,15 @@ def questions(run_id: int, application_id: int, db: Session = Depends(get_db)):
     ).with_for_update(of=ScreeningResult))
     if result is None:
         raise HTTPException(404, "No screening result for this application in this run.")
-    return interview_guide(result.matches, result.gaps, application_id=application_id)
+    run = result.screening_run
+    focus = run.criteria_snapshot.get("interview_focus")
+    if focus is None:
+        focus = interview_focus(run.job.title, run.job.description)
+    return interview_guide(result.matches, result.gaps, application_id=application_id, focus=focus)
 
 
 class ReviewSuggestion(BaseModel):
-    action: Literal["advance", "hold", "reject"]
+    action: Literal["advance", "hold", "reject", "request_evidence"]
     reason: str
     follow_up: str
 
@@ -47,16 +51,16 @@ class ScreeningCandidateRead(BaseModel):
     candidate_name: str
     rank: int | None
     suitability_score: float | None
+    provisional_score: float | None = None
+    profile_source: str | None = None
+    explanation_source: str | None = None
     category_scores: dict[str, float | None]
     matches: list[dict[str, Any]]
     gaps: list[dict[str, Any]]
     evidence: list[dict[str, Any]]
     explanation: str
 
-    @computed_field
-    @property
-    def recommendation(self) -> ReviewSuggestion:
-        return ReviewSuggestion(**recommendation(self.matches, self.gaps))
+    recommendation: ReviewSuggestion
 
 
 class ScreeningRunRead(BaseModel):
@@ -69,6 +73,7 @@ class ScreeningRunRead(BaseModel):
     weights: dict[str, float]
     rubric_version: str | None
     analysis_mode: str
+    job_source: str | None = None
     analysis_notice: str | None = None
     llm_status: str
     results: list[ScreeningCandidateRead]
@@ -82,25 +87,30 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
         .options(joinedload(ScreeningResult.application).joinedload(Application.candidate))
         .order_by(ScreeningResult.rank.is_(None), ScreeningResult.rank, ScreeningResult.id)
     ).all()
-    response_results = [
-        ScreeningCandidateRead(
+    response_results = []
+    for result in results:
+        metadata = next((item for item in result.matches if item.get("status") == "category_scores"), {})
+        matches = [item for item in result.matches if item.get("status") != "category_scores"]
+        response_results.append(ScreeningCandidateRead(
             application_id=result.application_id,
             candidate_id=result.application.candidate_id,
             candidate_name=result.application.candidate.full_name,
             rank=result.rank,
             suitability_score=result.suitability_score,
-            category_scores=result.matches[0].get("category_scores", {}) if result.matches else {},
-            matches=[item for item in result.matches if item.get("status") != "category_scores"],
+            provisional_score=metadata.get("provisional_score"),
+            profile_source=metadata.get("profile_source"),
+            explanation_source=metadata.get("explanation_source"),
+            category_scores=metadata.get("category_scores", {}),
+            recommendation=metadata.get("recommendation") or recommendation(matches, result.gaps, legacy=True),
+            matches=matches,
             gaps=result.gaps,
             evidence=result.evidence,
             explanation=result.explanation or "",
-        )
-        for result in results
-    ]
+        ))
     analysis_mode = run.criteria_snapshot.get("analysis_mode", "keyword_baseline")
     analysis_notice = {
         "keyword_baseline": "This screening used the keyword baseline. No LLM analysis was used.",
-        "mixed_fallback": "This screening included LLM analysis. Some steps used the baseline fallback.",
+        "mixed_fallback": "Some steps used rules or saved profile data. Check each profile’s analysis details.",
     }.get(analysis_mode)
     return ScreeningRunRead(
         id=run.id,
@@ -112,6 +122,7 @@ def _run_response(db: Session, run: ScreeningRun) -> ScreeningRunRead:
         weights=run.criteria_snapshot.get("weights", BASE_WEIGHTS),
         rubric_version=run.criteria_snapshot.get("rubric_version"),
         analysis_mode=analysis_mode,
+        job_source=run.criteria_snapshot.get("job_source"),
         analysis_notice=analysis_notice,
         llm_status=run.criteria_snapshot.get("llm_status", "unknown"),
         results=response_results,
@@ -162,6 +173,13 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
             detail="No supported screening criteria were found. Add job skills or experience requirements first.",
         )
 
+    # Freeze the first successful extraction for description-only jobs in
+    # the same transaction as the run. Later changes require explicit review.
+    if job_analysis["source"] != "saved_requirements":
+        job.required_skills = job_analysis["required_skills"]
+        job.preferred_skills = job_analysis["preferred_skills"]
+        job.min_experience_years = job_analysis["min_experience_years"]
+
     candidate_analyses = {
         analysis["candidate_id"]: analysis for analysis in workflow_result["candidate_analyses"]
     }
@@ -179,6 +197,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
         status="running",
         criteria_snapshot={
             "summary_version": 2,
+            "interview_focus": interview_focus(job.title, job.description),
             "education_requirements": job_analysis.get("education_requirements", []),
             "required_skills": job_analysis["required_skills"],
             "preferred_skills": job_analysis["preferred_skills"],
@@ -186,6 +205,7 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
             "weights": BASE_WEIGHTS,
             "rubric_version": RUBRIC_VERSION,
             "analysis_mode": workflow_result["analysis_mode"],
+            "job_source": job_analysis["source"],
             "llm_status": workflow_result["llm_status"],
             "llm_successes": workflow_result["llm_successes"],
             "fallback_count": workflow_result["fallback_count"],
@@ -197,7 +217,12 @@ def screen_job(job_id: int, db: Session = Depends(get_db)) -> ScreeningRunRead:
 
     for score in workflow_result["results"]:
         category_scores = score["category_scores"]
-        stored_matches = [{"status": "category_scores", "category_scores": category_scores}, *score["matches"]]
+        metadata = {"status": "category_scores", "category_scores": category_scores,
+                    "provisional_score": score["provisional_score"],
+                    "recommendation": recommendation(score["matches"], score["gaps"], score["evidence"]),
+                    "profile_source": score["candidate_analysis"]["source"],
+                    "explanation_source": score["explanation_source"]}
+        stored_matches = [metadata, *score["matches"]]
         db.add(
             ScreeningResult(
                 screening_run_id=run.id,
@@ -248,7 +273,7 @@ def review_job(job_id: int, db: Session = Depends(get_db)):
             result.explanation = screening_summary(result.matches, result.gaps, result.evidence)
     return {
         "job_status": job.status,
-        "requirements_changed": bool(run and (job.required_skills or job.preferred_skills) and (
+        "requirements_changed": bool(run and (job.required_skills or job.preferred_skills or job.min_experience_years) and (
             job.required_skills != run.criteria_snapshot.get("required_skills")
             or job.preferred_skills != run.criteria_snapshot.get("preferred_skills")
             or (job.min_experience_years or 0) != (run.criteria_snapshot.get("min_experience_years") or 0)

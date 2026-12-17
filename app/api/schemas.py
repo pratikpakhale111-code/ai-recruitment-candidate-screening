@@ -16,6 +16,7 @@ class EducationRequirement(BaseModel):
     category: str
     quote: str
     degrees: list[str]
+    alternative_years: float | None = None
 
 
 class JobRead(BaseModel):

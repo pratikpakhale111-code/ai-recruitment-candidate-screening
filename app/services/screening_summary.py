@@ -32,10 +32,10 @@ def _work_example(items: list[dict], selected: dict[str, str]) -> str | None:
         if preferred in quotes:
             quotes.insert(0, preferred)
         for quote in quotes:
-            line = list_text(" ".join(quote.split()))
+            line = re.sub(r"^I ", "", list_text(" ".join(quote.split())))
             if len(line) <= 145 and re.fullmatch(
-                r"(Built|Developed|Designed|Implemented|Led|Created|Wrote|Managed|Automated|Delivered|Maintained) [^.!?]+\.",
-                line,
+                r"(Built|Developed|Designed|Implemented|Led|Created|Wrote|Managed|Automated|Delivered|Maintained|Applied|Evaluated) [^.!?]+\.",
+                line, re.I,
             ):
                 return line[0].lower() + line[1:-1]
     return None
@@ -79,7 +79,11 @@ def screening_summary(matches: list[dict], gaps: list[dict], evidence: list[dict
         if missing:
             parts.append(f"The review found no evidence for {_names(missing)} ({label}).")
     for entry in _skills(evidence, "education"):
-        if entry["degrees"]:
+        if entry.get("experience_route_met"):
+            parts.append("Reported experience meets the alternative to the education requirement.")
+        elif entry.get("alternative_years") is not None:
+            parts.append(f"Verify either the education requirement or {entry['alternative_years']:g} years of experience.")
+        elif entry["degrees"]:
             parts.append(f"The resume mentions {_join(entry['degrees'])}. Verify the education requirement separately.")
         else:
             parts.append("The education requirement needs recruiter review.")
@@ -97,7 +101,8 @@ def screening_summary(matches: list[dict], gaps: list[dict], evidence: list[dict
     return " ".join(parts) or "There is insufficient information to assess this application."
 
 
-def recommendation(matches: list[dict], gaps: list[dict]) -> dict[str, str]:
+def recommendation(matches: list[dict], gaps: list[dict], evidence: list[dict] | None = None,
+                   *, legacy: bool = False) -> dict[str, str]:
     """Suggest a review step using only the run's recorded job criteria."""
     experience = next((e for e in _skills(matches + gaps, "experience") if e["required_years"] > 0), None)
     if experience and experience["status"] == "below":
@@ -109,8 +114,18 @@ def recommendation(matches: list[dict], gaps: list[dict]) -> dict[str, str]:
 
     required = _skills(matches, "required_skill")
     missing = _skills(gaps, "required_skill")
+    if not legacy and not required and len(missing) >= 2 and all(m.get("status") == "missing" for m in missing):
+        return {
+            "action": "request_evidence",
+            "reason": f"The profile provides no supporting evidence for any required skill ({_names(missing)}).",
+            "follow_up": "Check the uploaded document and request relevant work examples before shortlisting.",
+        }
     limited = [m for m in required if m.get("evidence_level") != "demonstrated"]
     reasons, questions = [], []
+    for entry in _skills(evidence or [], "education"):
+        if entry.get("alternative_years") is not None and entry.get("needs_review") and entry.get("priority") == "required":
+            reasons.append("The alternative qualification needs verification.")
+            questions.append(f"Verify either the degree or {entry['alternative_years']:g} years of relevant experience.")
     if missing:
         reasons.append(f"Evidence is missing for {_names(missing)}.")
     if limited:
@@ -129,7 +144,7 @@ def recommendation(matches: list[dict], gaps: list[dict]) -> dict[str, str]:
             reasons.append("Work examples support all required skills.")
         reasons.append(f"The {_number(experience['required_years'])}-year minimum is unverified.")
         questions.append("Confirm employment dates and total experience.")
-    if not required and not missing and not experience:
+    if not required and not missing and not experience and not reasons:
         reasons.append("The job has no mandatory criteria to assess.")
         questions.append("Confirm the essential requirements with the hiring manager.")
     if reasons:

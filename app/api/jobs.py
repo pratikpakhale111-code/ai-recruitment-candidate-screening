@@ -98,10 +98,9 @@ def analyze_job(job_id: int, db: Session = Depends(get_db)) -> JobAnalysisRead:
 
     analysis = analyze_job_posting(job.description)
     # Never expand a reviewed choice into separate criteria on subsequent calls.
-    if not job.required_skills and not job.preferred_skills:
+    if not (job.required_skills or job.preferred_skills or job.min_experience_years):
         job.required_skills = analysis["required_skills"]
         job.preferred_skills = analysis["preferred_skills"]
-    if job.min_experience_years is None:
         job.min_experience_years = analysis["min_experience_years"]
 
     db.commit()

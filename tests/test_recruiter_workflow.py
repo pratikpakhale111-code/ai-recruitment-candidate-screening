@@ -217,6 +217,71 @@ class RecruiterTests(unittest.TestCase):
             self.assertEqual([(r["rank"],r["suitability_score"]) for r in results],
                              [(1,80), (1,80), (3,45), (None,None)])
 
+    def test_screening_reuses_saved_criteria_until_review(self):
+        self.setup_account()
+        self.post("jobs", json={"title": "Engineer", "description":
+                  "Required: Python and SQL\n5 years of experience\nDesired: Autonomous agents"})
+        self.post("candidates", json={"full_name": "Example", "skills": ["Python"]})
+        self.post("applications", json={"candidate_id": 1, "job_id": 1})
+        first = self.post("jobs/1/screen").json()
+        job = self.get("jobs/1").json()
+        self.assertEqual(job["preferred_skills"], ["Autonomous Agents"])
+        self.assertEqual(job["min_experience_years"], 5)
+        with patch("app.agents.screening_workflow._baseline_job", side_effect=AssertionError("reparsed")):
+            repeat = self.post("jobs/1/screen").json()
+            self.assertEqual(repeat["job_source"], "saved_requirements")
+            self.assertEqual(first["results"], repeat["results"])
+            payload = {"required_skills": ["Python"], "preferred_skills": [], "min_experience_years": None}
+            self.assertEqual(self.client.patch("jobs/1/requirements", json=payload).status_code, 200)
+            reviewed = self.post("jobs/1/screen").json()["results"][0]
+            self.assertEqual(reviewed["suitability_score"], 50)
+            self.assertFalse(reviewed["gaps"])
+        self.assertIsNone(self.post("jobs/1/analyze").json()["min_experience_years"])
+        self.assertEqual(self.get("screening-runs/1").json(), first)
+
+    def test_questions_use_original_job_focus_and_no_identity(self):
+        self.setup_account()
+        self.post("jobs", json={"title": "GenAI researcher", "description": "Internal description",
+                                "required_skills": ["PyTorch"]})
+        self.post("candidates", json={"full_name": "Private Example", "skills": ["PyTorch"]})
+        self.post("applications", json={"candidate_id": 1, "job_id": 1})
+        self.assertEqual(self.post("jobs/1/screen").status_code, 201)
+        with self.sessions() as db:
+            db.get(Job, 1).title = "Backend Engineer"
+            db.commit()
+        with patch("app.services.interview._get_chat_model", return_value=(object(), "ready")), \
+             patch("app.services.interview.structured_call") as generate:
+            generate.return_value = QuestionDraft(questions=["How would you predict sales using PyTorch?"])
+            guide = self.post("screening-runs/1/applications/1/questions").json()
+        prompt = generate.call_args.args[2]
+        self.assertNotIn("Private Example", prompt)
+        self.assertNotIn("Internal description", prompt)
+        self.assertIn("generative AI", prompt)
+        self.assertEqual(guide["source"], "templates")
+        self.assertRegex(guide["questions"][0]["question"], "generative AI|LLM")
+
+    def test_provisional_scores_and_saved_suggestions(self):
+        self.setup_account()
+        self.post("jobs", json={"title":"Engineer", "description":"Engineering", "min_experience_years":5,
+                                "required_skills":["Python","Machine Learning"]})
+        for i, skills in enumerate([["SQL"], ["Python", "ML"]], 1):
+            self.post("candidates", json={"full_name":f"Sample {i}", "skills":skills})
+            self.post("applications", json={"candidate_id":i, "job_id":1})
+        run = self.post("jobs/1/screen").json()
+        first, second = run["results"]
+        self.assertIsNone(second["rank"])
+        self.assertIsNone(second["suitability_score"])
+        self.assertEqual(second["provisional_score"], 50)
+        self.assertEqual(first["recommendation"]["action"], "request_evidence")
+        with patch("app.api.screening.recommendation", side_effect=AssertionError("Already stored")):
+            self.assertEqual(self.get("screening-runs/1").json(), run)
+        # Older records have category scores but no stored suggestion.
+        with self.sessions() as db:
+            result = db.query(ScreeningResult).filter_by(application_id=1).one()
+            result.matches = [{"status":"category_scores", "category_scores":first["category_scores"]}]
+            db.commit()
+        self.assertEqual(self.get("screening-runs/1").json()["results"][0]["recommendation"]["action"], "hold")
+
     def test_auth(self):
         for path in ["jobs", "candidates", "applications/1/resume", "applications/1/resume/pdf",
                      "jobs/1/review", "screening-runs/1", "cache/status"]:

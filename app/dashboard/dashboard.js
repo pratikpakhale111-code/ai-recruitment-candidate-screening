@@ -176,7 +176,11 @@ function chips(items, style="") {
 }
 function overview(r) {
   const advice = r.recommendation;
-  const actions = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection"};
+  const actions = {advance:"Advance to interview", hold:"Hold for clarification", reject:"Consider rejection",
+    request_evidence:"Request supporting evidence"};
+  const sources = {llm:"AI-assisted", keyword_baseline:"Keyword baseline", candidate_profile:"Saved profile",
+    saved_requirements:"Saved requirements",
+    llm_grounded:"AI-selected", deterministic:"Rule-based", no_matching_passage:"No matched passages"};
   const categories = {required_skills:"Required skills", preferred_skills:"Preferred skills",
     experience:job.min_experience_years===0 ? "Experience (no minimum)" : "Experience"};
   const breakdown = Object.entries(categories).map(([key,label]) => {
@@ -203,11 +207,15 @@ function overview(r) {
     (e.date_range ? e.date_range+" · "+e.months+" calendar months" : e.months+"-month internship")+
     (e.needs_review ? " · confirm duration" : ""));
   const education = r.evidence.filter(e=>e.category==="education").map(e=>
+    e.experience_route_met ? "Experience alternative met" :
+    e.alternative_years != null ? "Verify "+e.alternative_years+" years or the stated degree" :
     (e.degrees.join(", ") || "No exact degree match")+" · review eligibility");
   const gaps = [...r.gaps,...r.matches.filter(m=>m.status==="below")]
     .filter(g=>g.category==="experience" && g.required_years>0)
     .map(g=>g.status==="unknown" ? "Verify "+g.required_years+"-year minimum" : g.candidate_years+" of "+g.required_years+" years");
   return `<div class="row questionRow"><h3>Screening summary</h3><button id="questions" class="link">Interview questions</button></div><p>${escapeText(r.explanation)}</p>
+    ${r.profile_source ? `<p class="sub">Job analysis · ${sources[run.job_source] || "Unknown"} &nbsp; Profile · ${sources[r.profile_source] || "Unknown"} &nbsp; Summary evidence · ${sources[r.explanation_source] || "Unknown"}</p>` : ""}
+    ${r.provisional_score != null ? `<p class="warn">Provisional skills score · ${r.provisional_score}/100. Overall score and rank are pending experience verification.</p>` : ""}
     ${advice ? `<section class="guidance">
       <small>Recommendation</small>
       <h3>${actions[advice.action]}</h3>
@@ -325,7 +333,7 @@ $("close").onclick = $("cancel").onclick = () => modal.close();
 function degreeRequirements(source) {
   if (!source.education_requirements?.length) return "";
   return "<h3>Education · review only</h3>"+source.education_requirements.map(item=>
-    `<p><strong>${escapeText(item.category)}</strong> · ${escapeText(item.quote)}</p>`).join("");
+    `<p><strong>${item.alternative_years != null ? "Alternative qualification" : escapeText(item.category)}</strong> · ${escapeText(item.quote)}</p>`).join("");
 }
 function requirementFields(draft) {
   return `

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -11,7 +12,7 @@ from app.services.profile_analyzer import (
     extract_skill_evidence, internship_durations,
 )
 
-RUBRIC_VERSION = "1.5"
+RUBRIC_VERSION = "1.7"
 BASE_WEIGHTS = {
     "required_skills": 0.60,
     "preferred_skills": 0.20,
@@ -122,7 +123,9 @@ def score_candidate(
     candidate: Candidate,
     skill_evidence: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    candidate_skills = {_normalize_skill(skill) for skill in (candidate.skills or [])}
+    # A previous screening may have cached labels that no longer pass grounding.
+    candidate_skills = (set() if candidate.resume_text else
+                        {_normalize_skill(skill) for skill in (candidate.skills or [])})
     resume_evidence: dict[str, list[str]] = {}
     if skill_evidence is None:
         contribution = candidate_contribution_text(candidate.resume_text or "")
@@ -134,6 +137,27 @@ def score_candidate(
             resume_evidence[normalized] = list(dict.fromkeys(resume_evidence.get(normalized, []) + quotes))
     candidate_skills.update(resume_evidence)
     has_profile_data = bool(candidate_skills or candidate.resume_text)
+
+    # Old, reviewed jobs may still have a generic "Prototyping" criterion.
+    # UI work alone does not demonstrate an ML prototype (or vice versa).
+    requirements = {_normalize_skill(option) for criterion in job.required_skills or []
+                    for option in alternatives(criterion)}
+    if "prototyping" in candidate_skills:
+        model_skills = {"machine learning", "deep learning", "pytorch", "tensorflow"}
+        design_skills = {"ui/ux design", "figma", "user-centered design"}
+        model_role = bool(requirements & model_skills)
+        design_role = bool(requirements & design_skills)
+        if model_role != design_role:
+            unrelated = (r"\b(?:ui|ux|wireframes?|figma|responsive|interface)\b" if model_role else
+                         r"\b(?:ml|machine learning|tensorflow|pytorch|predictive models?)\b")
+            snippets = resume_evidence.get("prototyping", [])
+            relevant = [s for s in snippets if not re.search(unrelated, s, re.I)]
+            if len(relevant) < len(snippets):
+                # A one-word model quote must not undo a more specific exclusion.
+                relevant = [s for s in relevant if s.casefold() not in {"prototyping", "prototypes"}]
+            if snippets and not relevant:
+                candidate_skills.discard("prototyping")
+            resume_evidence["prototyping"] = relevant
 
     required_score, required_matches, required_gaps, required_evidence = _score_skill_group(
         job.required_skills or [], "required_skill", candidate_skills, has_profile_data, resume_evidence
@@ -153,10 +177,14 @@ def score_candidate(
     qualifications = education_evidence(candidate.resume_text or "")
     for requirement in getattr(job, "education_requirements", []):
         found = [row for row in qualifications if row["degree"] in requirement["degrees"]]
+        alternative = requirement.get("alternative_years")
+        via_experience = (alternative is not None and candidate.experience_years is not None
+                          and candidate.experience_years >= alternative)
         evidence.append({
             "category": "education", "criterion": "Education", "status": "review",
             "requirement": requirement["quote"], "priority": requirement["category"],
-            "degrees": [row["degree"] for row in found], "needs_review": True,
+            "degrees": [row["degree"] for row in found], "needs_review": not via_experience,
+            "alternative_years": alternative, "experience_route_met": via_experience,
             "source": "resume", "snippets": [quote for row in (found or qualifications) for quote in row["evidence"]],
         })
     for internship in internship_durations(candidate.resume_text or ""):
@@ -229,6 +257,9 @@ def score_candidate(
         if total_weight
         else None
     )
+    provisional_score = None
+    if required_years and candidate_years is None:
+        provisional_score, suitability_score = suitability_score, None
 
     summary_parts = []
     for label, criteria, score in (
@@ -247,13 +278,16 @@ def score_candidate(
             if candidate_years is not None
             else f"Experience: {required_years:g} years required; candidate experience is not stated"
         )
-    if suitability_score is None:
+    if provisional_score is not None:
+        summary_parts.append("Overall score pending verification of experience")
+    elif suitability_score is None:
         summary_parts.append("Insufficient candidate data for a numeric score")
     else:
         summary_parts.append("Only criteria with available candidate data were included in the score")
 
     return {
         "suitability_score": suitability_score,
+        "provisional_score": provisional_score,
         "category_scores": category_scores,
         "matches": matches,
         "gaps": gaps,

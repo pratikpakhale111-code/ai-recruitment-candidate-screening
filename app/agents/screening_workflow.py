@@ -10,6 +10,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.schemas import CandidateProfileOutput, JobRequirementsOutput, ScreeningExplanationOutput
+from app.services.criteria import education_requirements
 from app.services.profile_analyzer import (
     EXPERIENCE_PATTERN,
     PRODUCT_FEATURE_PATTERN,
@@ -110,7 +111,17 @@ def _baseline_job(description: str) -> dict[str, Any]:
 
 
 def _job_requirements_agent(state: ScreeningAgentState) -> dict[str, Any]:
-    description = state["job"]["description"]
+    job = state["job"]
+    description = job["description"]
+    if job.get("required_skills") or job.get("preferred_skills") or job.get("min_experience_years"):
+        # A saved rubric is authoritative, including intentionally empty categories.
+        return {"job_analysis": {
+            "required_skills": job.get("required_skills", []),
+            "preferred_skills": job.get("preferred_skills", []),
+            "min_experience_years": job.get("min_experience_years"),
+            "education_requirements": education_requirements(description),
+            "source": "saved_requirements",
+        }}
     baseline = _baseline_job(description)
     model, llm_status = _get_chat_model()
     if model is None:
@@ -143,21 +154,13 @@ def _job_requirements_agent(state: ScreeningAgentState) -> dict[str, Any]:
         model_items = [(priority, item) for priority, items in (
             ("required", extracted.required_skills), ("preferred", extracted.preferred_skills)
         ) for item in items]
-        criteria = analyze_job_description(description, model_items)
-        year_match = EXPERIENCE_PATTERN.search(extracted.experience_quote or "")
-        experience_quote_valid = _is_grounded(extracted.experience_quote or "", description)
-        llm_years_valid = (
-            extracted.min_experience_years is not None
-            and year_match is not None
-            and experience_quote_valid
-            and abs(float(year_match.group(1)) - extracted.min_experience_years) < 0.01
-        )
-        min_experience = extracted.min_experience_years if llm_years_valid else baseline["min_experience_years"]
-        experience_evidence = (
-            [extracted.experience_quote.strip()]
-            if llm_years_valid
-            else baseline["experience_evidence"]
-        )
+        criteria = analyze_job_description(description, model_items,
+                                           proposed_years=extracted.min_experience_years,
+                                           quote=extracted.experience_quote or "")
+        # Validate the complete qualification, not a truncated model quote that
+        # might omit a range, a preference, or an alternative degree.
+        min_experience = criteria["min_experience_years"]
+        experience_evidence = criteria["experience_evidence"]
 
         extracted_title = (extracted.job_title or "").strip()
         extracted_location = (extracted.location or "").strip()
@@ -294,6 +297,10 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
                 if label.casefold() in {"git & github", "git and github", "git/github"}:
                     names = [f["skill"] for f in extract_skill_evidence(quote) if f["skill"] in {"Git", "GitHub"}]
                 for name in names:
+                    if name not in SKILL_ALIASES and not re.search(
+                        r"(?<!\w)" + re.escape(name) + r"(?!\w)", quote, re.I
+                    ):
+                        continue
                     # Structured concepts must have their own evidence, not an arbitrary grounded quote.
                     if name.casefold() in {"ai project", "automation project", "similar automation tool",
                                            "github link", "portfolio", "design portfolio", "make"}:
@@ -311,7 +318,7 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
                         continue
                     llm_findings.append({"skill": name, "evidence": [quote]})
             year_match = EXPERIENCE_PATTERN.search(extracted.experience_quote or "")
-            experience_valid = _is_grounded(extracted.experience_quote or "", resume_text) and year_match
+            experience_valid = _is_grounded(extracted.experience_quote or "", contribution_text) and year_match
             if experience_valid and abs(float(year_match.group(1)) - (extracted.experience_years or 0)) >= 0.01:
                 experience_valid = False
             llm_years = (
@@ -369,15 +376,9 @@ def _candidate_evidence_agent(state: ScreeningAgentState) -> dict[str, Any]:
 
 def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
     job_analysis = state["job_analysis"]
-    saved_job = state["job"]
-    criteria = saved_job if saved_job.get("required_skills") or saved_job.get("preferred_skills") else job_analysis
-    required_skills = criteria.get("required_skills", [])
-    preferred_skills = criteria.get("preferred_skills", [])
-    required_skills = unique_criteria(required_skills)
-    preferred_skills = unique_criteria(preferred_skills, exclude=required_skills)
-    min_experience = state["job"].get("min_experience_years")
-    if min_experience is None:
-        min_experience = job_analysis["min_experience_years"]
+    required_skills = unique_criteria(job_analysis["required_skills"])
+    preferred_skills = unique_criteria(job_analysis["preferred_skills"], exclude=required_skills)
+    min_experience = job_analysis["min_experience_years"]
 
     job = SimpleNamespace(
         required_skills=required_skills,
@@ -391,12 +392,8 @@ def _scoring_agent(state: ScreeningAgentState) -> dict[str, Any]:
         analysis = analyses_by_id[candidate_data["candidate_id"]]
         candidate = SimpleNamespace(
             skills=analysis["skills"],
-            experience_years=(
-                candidate_data.get("experience_years")
-                if candidate_data.get("experience_years") is not None
-                else analysis["experience_years"]
-            ),
-            experience_summary=candidate_data.get("experience_summary") or analysis["experience_summary"],
+            experience_years=analysis["experience_years"],
+            experience_summary=analysis["experience_summary"],
             resume_text=candidate_data.get("resume_text", ""),
         )
         score = score_candidate(job, candidate, skill_evidence=analysis["skill_evidence"])
@@ -469,6 +466,8 @@ def _explanation_agent(state: ScreeningAgentState) -> dict[str, Any]:
         if selected:
             result["explanation_source"] = "llm_grounded"
             successes += 1
+        elif not options:
+            result["explanation_source"] = "no_matching_passage"
         else:
             fallbacks += 1
         for index in default_ids:

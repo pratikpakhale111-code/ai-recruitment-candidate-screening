@@ -8,6 +8,7 @@ from uuid import uuid4
 import chromadb
 
 from app.services.resume_text import LIST_MARKERS, PDF_MARKERS, list_text
+from app.services.profile_analyzer import candidate_contribution_text
 
 
 PASSAGE = re.compile(
@@ -60,8 +61,11 @@ def add_resume_citations(candidate_id, text, evidence):
                 re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, cleaned.split())) + r"(?!\w)", re.I)
                 for quote in item["snippets"] if (cleaned := list_text(quote).strip())
             ]
-            eligible = [i for i, (_, _, passage) in enumerate(passages)
-                        if any(pattern.search(passage) for pattern in patterns)]
+            eligible = []
+            for i, (_, _, passage) in enumerate(passages):
+                source = candidate_contribution_text(passage) if item.get("status") == "matched" else passage
+                if any(pattern.search(source) for pattern in patterns):
+                    eligible.append(i)
             if not eligible:
                 continue
             query = " ".join([item["criterion"], *item["snippets"]])

@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from app.services.criteria import extract_requirements, is_make_tool
+from app.services.criteria import ambiguous_term, experience_requirement, extract_requirements, is_make_tool
 from app.services.qualifications import dated_internships, education_evidence, project_evidence
 
 SKILL_ALIASES: dict[str, tuple[str, ...]] = {
@@ -107,7 +107,39 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "AWS": ("aws", "amazon web services"),
     "Azure": ("azure",),
     "Google Cloud": ("google cloud", "gcp"),
-    "Machine Learning": ("machine learning",),
+    "Machine Learning": ("machine learning", "machine-learning", "ml"),
+    "Deep Learning": ("deep learning", "deep-learning", "dl"),
+    "Large Language Models": ("large language model", "large language models", "llm", "llms"),
+    "Credit Risk": ("credit risk", "credit-risk", "domain knowledge in credit risk"),
+    "0-to-1 development": ("0-to-1 development", "0-to-1 setting", "operating in a 0-to-1 setting",
+                           "zero-to-one development", "zero-to-one setting", "0 to 1 setting"),
+    "Autonomous Agents": ("autonomous agent", "autonomous agents", "autonomous AI agents"),
+    "Predictive modeling on user behavior": ("predictive modeling on user behavior",
+                                             "predictive modelling on user behaviour",
+                                             "predictive modeling of user behavior",
+                                             "predicting user behavior", "predicted user behavior"),
+    "Globally distributed teams": ("globally distributed team", "globally distributed teams",
+                                    "globally distributed engineering teams"),
+    "LLM orchestration": ("llm orchestration", "orchestrating llms", "orchestrated llms"),
+    "Embedding models": ("embedding models", "embedding model"),
+    "Vector stores": ("vector stores", "vector store", "vector database", "vector databases"),
+    "Transformer models": ("transformer models", "transformer model"),
+    "Mentorship": ("mentorship", "mentoring", "mentored"),
+    "Design review": ("design review", "design reviews"),
+    "Spark": ("apache spark", "spark", "pyspark"),
+    "Ray": ("ray",),
+    "XGBoost": ("xgboost",),
+    "Kubeflow": ("kubeflow",),
+    "Gradient Boosting": ("gradient boosting",),
+    "Generalized Linear Models": ("generalized linear models", "generalised linear models"),
+    "Probabilistic Calibration": ("probabilistic calibration",),
+    "MATLAB": ("matlab",),
+    "SPSS": ("spss",),
+    "Salesforce": ("salesforce",),
+    "QuickBooks": ("quickbooks",),
+    "Airflow": ("airflow", "apache airflow"),
+    "Software Engineering": ("software engineering", "software engineer"),
+    "Computer Vision": ("computer vision",),
     "Natural Language Processing": ("natural language processing", "nlp"),
     "Retrieval-Augmented Generation": ("retrieval-augmented generation", "rag"),
     "LangChain": ("langchain",),
@@ -132,11 +164,6 @@ PRODUCT_FEATURE_PATTERN = re.compile(
 )
 EXPERIENCE_PATTERN = re.compile(
     r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:professional\s+)?experience\b",
-    re.IGNORECASE,
-)
-MINIMUM_EXPERIENCE_PATTERN = re.compile(
-    r"\b(?:minimum|min\.?|required)\s+(?:of\s+)?(?:experience(?:\s+of)?\s*)?[:*_\s-]*"
-    r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
 )
 JOB_TITLE_LABEL_PATTERN = re.compile(
@@ -210,7 +237,8 @@ WORK_ACTION = re.compile(
     r"^(?:I\s+)?(?:built|developed|wrote|designed|implemented|automated|created|maintained|"
     r"deployed|integrated|debugged|optimized|analysed|analyzed|delivered|tested|managed|"
     r"configured|migrated|reconciled|published|led|used|communicated|trained|classified|preprocessed|"
-    r"cleaned|crafted|diagnosed|identified|isolated|investigated|resolved|traced|called|consumed)\b", re.I
+    r"cleaned|crafted|diagnosed|identified|isolated|investigated|resolved|traced|called|consumed|"
+    r"evaluated|mentored|orchestrated|predicted|applied(?!\s+(?:for|to)\b))\b", re.I
 )
 
 # Keep this narrow. Systems that communicate with one another are not evidence
@@ -253,6 +281,8 @@ def extract_skill_evidence(text: str, *, prioritize_work: bool = False) -> list[
             patterns.append(re.compile(r"\bgithub\.com/[\w.-]+(?:/[\w.-]+)?", re.I))
         for pattern in patterns:
             for match in pattern.finditer(text):
+                if ambiguous_term(canonical, match):
+                    continue
                 snippet = _evidence_snippet(text, match.start(), match.end())
                 if canonical == "Make" and match[0].casefold() == "make" and not is_make_tool(snippet):
                     continue
@@ -285,18 +315,10 @@ def _merge_case_insensitive(existing: Iterable[str], additions: Iterable[str]) -
     return merged
 
 
-def analyze_job_description(description: str, model_items=()) -> dict[str, Any]:
+def analyze_job_description(description: str, model_items=(), *, proposed_years=None, quote="") -> dict[str, Any]:
     title, location = extract_job_metadata(description)
     criteria = extract_requirements(description, SKILL_ALIASES, model_items)
-    experience_match = EXPERIENCE_PATTERN.search(description)
-    if experience_match is None:
-        experience_match = MINIMUM_EXPERIENCE_PATTERN.search(description)
-    experience_years = float(experience_match.group(1)) if experience_match else None
-    experience_evidence = (
-        [_evidence_snippet(description, experience_match.start(), experience_match.end())]
-        if experience_match
-        else []
-    )
+    experience_years, experience_evidence = experience_requirement(description, proposed_years, quote)
     return {
         "title": title,
         "location": location,
@@ -307,15 +329,39 @@ def analyze_job_description(description: str, model_items=()) -> dict[str, Any]:
     }
 
 
+EXCLUDED_CLAUSE = re.compile(
+    r"\b(?:(?:the|another|a separate|their|our|a)\s+(?:[\w-]+\s+){0,3}team\s+(?:that\s+)?"
+    r"(?:operated|managed|ran|maintained|owned|deployed|used|built|communicated|applied|evaluated|"
+    r"mentored|orchestrated|predicted)|"
+    r"(?:the )?(?:role|job|position|employer) (?:needs|requires|mentions)|"
+    r"(?:plan(?:ning)?|hope|want|intend|aim) to (?:use|learn|study|try|explore|apply|evaluate)|"
+    r"applied (?:for|to)\b|"
+    r"(?:interested in|looking to) (?:learn(?:ing)?|explore|use)|"
+    r"(?:have |has )?never(?: used| worked with)?|(?:did|do|does|have|has|was|were) not|"
+    r"(?:didn|don|doesn|haven|hasn|wasn|weren)['’]t|without|no(?![- ](?:code|sql))|"
+    r"not(?! only\b)|rather than|instead of)\b",
+    re.I,
+)
+DENIED_SUFFIX = re.compile(
+    r"\b(?:was|were|is|are|has been|have been)\s+(?:not|never)\s+"
+    r"(?:used|needed|implemented|learned|deployed|required|applied|evaluated)\b", re.I
+)
+
+
 def candidate_contribution_text(resume_text: str) -> str:
-    """Remove clauses that explicitly assign technical work to another team."""
-    return re.sub(
-        r"(?:^|(?<=[.!?;•]))[ \t]*(?:the|another|a separate)\s+"
-        r"(?:[\w-]+\s+){0,3}team\s+"
-        r"(?:operated|managed|ran|maintained|owned|deployed|used|built|communicated)\b"
-        r"[^.!?;•]*?(?=[.!?;•]|\n\s*\n|,\s*(?:(?:while|and|but)\s+)?I\b|\Z)",
-        "\n", resume_text, flags=re.IGNORECASE | re.MULTILINE,
-    )
+    """Use the same supported clauses for the model, catalog, and citation checks."""
+    parts = re.split(r"(?<=[.!?;])\s+|\n|,\s+(?=(?:while |and |but )?I\b)|\s+but\s+",
+                     resume_text, flags=re.I)
+    kept = []
+    for clause in parts:
+        if DENIED_SUFFIX.search(clause):
+            continue
+        excluded = EXCLUDED_CLAUSE.search(clause)
+        if excluded:
+            clause = clause[:excluded.start()]
+        if clause.strip():
+            kept.append(clause.strip())
+    return "\n".join(kept)
 
 
 def internship_durations(text: str) -> list[dict[str, Any]]:
@@ -350,12 +396,12 @@ def analyze_candidate_resume(resume_text: str) -> dict[str, Any]:
     findings = extract_skill_evidence(contribution, prioritize_work=True)
     projects = project_evidence(contribution)
     findings.extend(projects)
-    experience_matches = list(EXPERIENCE_PATTERN.finditer(resume_text))
+    experience_matches = list(EXPERIENCE_PATTERN.finditer(contribution))
     experience_years = (
         max(float(match.group(1)) for match in experience_matches) if experience_matches else None
     )
     experience_evidence = [
-        _evidence_snippet(resume_text, match.start(), match.end())
+        _evidence_snippet(contribution, match.start(), match.end())
         for match in experience_matches[:3]
     ]
     summary = " ".join(experience_evidence)[:1000] or None

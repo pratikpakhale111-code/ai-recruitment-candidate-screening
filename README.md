@@ -16,7 +16,7 @@ The hosted demo requires the recruiter credentials shared privately by the proje
 
 ![Recruiter dashboard showing two synthetic applicants, a saved decision and a score breakdown](docs/recruiter-dashboard.png)
 
-The screenshot shows a local walkthrough with the same synthetic profiles as the hosted demo. In this run, Applicant B received 37.5 points. SQL covered one of two required skills, Docker had no evidence, and the experience category was unscored. The weighted calculation was `(50 × 0.60 + 0 × 0.20) / 0.80 = 37.5`. The recruiter recorded a hold to clarify the missing information.
+The screenshot shows an earlier local walkthrough with the demo profiles. The 37.5 points for Applicant B came from `(50 × 0.60 + 0 × 0.20) / 0.80`. With rubric 1.6 this is a provisional skills score. The overall score and rank stay blank until there is evidence for the required experience.
 
 ## How screening works
 
@@ -49,12 +49,12 @@ Open the [local dashboard](http://127.0.0.1:8000/dashboard/) or [local Swagger d
 
 Choose **New job** to paste and review a posting. Under **Add candidates**, check saved profiles or select multiple PDF resumes. Review the names suggested from filenames and choose **Add to job**. Successful entries leave the list so you can correct and retry individual failures. **Run screening** ranks active applicants. Choose a candidate to inspect evidence and confirm an advance, hold, or reject decision. **History** shows the notes and decisions for that application, newest first.
 
-The overview suggests a next step using saved screening evidence. It suggests advancing when work examples cover all required skills and any positive experience minimum is met. Missing or limited evidence and jobs with no mandatory criteria prompt a hold. Only reported experience below a stated minimum prompts consideration of rejection, subject to recruiter verification. Preferred skills guide interview questions. Suggestions never change a decision or score.
+The overview suggests a next step using saved screening evidence. Work examples covering all required skills and a satisfied experience requirement can support advancing. When a profile lacks evidence for every skill in a set of two or more required skills, the system suggests **Request supporting evidence**. Other gaps typically prompt a hold. Only reported experience below a mandatory minimum prompts consideration of rejection, subject to recruiter verification. The recruiter retains control of all decisions.
 
 ## Recruiter tools
 
 - **Compare candidates** opens two selectors for the same job and screening run. Choose two screened applicants to compare evidence, scores, gaps, suggestions and actual decisions.
-- **Interview questions** in the Overview tab generates up to five draft questions. It prioritizes required gaps and unverified experience. Groq receives draft questions about job criteria without names or resume text. When model output is unavailable or invalid, the dashboard labels the template fallback.
+- **Interview questions** in the Overview tab generates up to five draft questions. It prioritizes required gaps and unverified experience. Groq receives draft questions about job criteria without names or resume text. Each question is checked against its topic and known variations. Missing or invalid questions use labeled templates. A mixed guide retains the other validated questions.
 - **Export report** includes all active applicants in the latest screening for this job. Choose CSV or use the browser print dialog to save a PDF. The report excludes unscreened candidates and ignores dashboard filters.
 
 ### Manage jobs and candidate records
@@ -128,11 +128,17 @@ Each line in the review form represents one criterion. Use `Excel or Google Shee
 
 Related concepts are directional. For example, REST API work can support general API experience. General API experience alone does not establish AI API work. A project title with supporting work can provide evidence for an AI or automation project. A GitHub skill alone does not establish that the applicant provided a link. Review source excerpts in **Evidence**.
 
-Rubric 1.5 weights required skills at 60%, preferred skills at 20%, and experience at 20%. Within each skill category, a work example earns 100% credit, a reported practical use earns 75%, a listed skill earns 50%, and missing evidence earns 0%. These are project defaults based on wording in the evidence. Recruiters can inspect the passages behind each match. A category percentage is the average credit across its criteria. A listed skill counts as a match but earns half credit.
+Rubric 1.7 weights required skills at 60%, preferred skills at 20%, and experience at 20%. Within each skill category, a work example earns 100% credit, a reported practical use earns 75%, a listed skill earns 50%, and missing evidence earns 0%. These are project defaults based on wording in the evidence. Recruiters can inspect the passages behind each match. A category percentage is the average credit across its criteria. A listed skill counts as a match but earns half credit.
 
 Education and internship dates are shown for review only. A degree mention does not establish completion, recency or equivalence. An internship date range counts calendar months inclusively, so January through June spans six calendar months. Verify the dates and duration with the candidate. The system does not convert those months to total work experience.
 
-A zero-year minimum leaves experience unscored for everyone. Only a positive minimum triggers a request to verify unknown experience. Unscored categories are excluded from the weighted average. Explicit internship durations appear separately. A duration associated with an internship across separated PDF lines requires confirmation. Saved runs retain their original scores and rubric versions. Run screening again to apply updated evidence matching.
+A missing or zero-year minimum excludes experience from the weighted average. If a positive minimum applies and total experience is unknown, the API returns a skills-only `provisional_score` and leaves `suitability_score` and `rank` null. Explicit internship durations remain separate. Education is reviewed separately, including alternatives such as “two years of experience or a PhD”.
+
+Screening uses the saved job criteria, including empty categories and a blank minimum. If a job has only a description, the first successful screening saves its extracted criteria. Later runs reuse those criteria and report `job_source` as `saved_requirements`. Review automatically saved criteria before comparing applicants, particularly after a keyword fallback. Earlier runs retain their stored scores and rubric versions.
+
+The interview guide uses a recognized role focus from the job title or description alongside each skill. For example, questions for a generative AI role must address both the requested skill and generative AI or language models. The guide replaces unrelated questions individually with labeled templates. When no focus is recognized, the guide checks the skill alone.
+
+The screening response includes `job_source`, `profile_source` and `explanation_source`. When there are no matched resume passages, the summary uses the recorded gaps without a model selection call. Templates and per-question AI selection are labeled separately. The API can suggest `request_evidence` without adding a new recruiter decision.
 
 ## LLM and agent workflow
 
